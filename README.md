@@ -51,18 +51,22 @@ Descriptions and text definitions can also come from a national edition (for exa
 with terms in another language). Concepts and relationships are always read from the
 International Edition.
 
-Do not commit SNOMED CT release files to public repositories: the SNOMED CT licence restricts
-redistribution.
-
-## Trademark
-
-SNOMED CT® is a registered trademark of SNOMED International. `snomedkit` is not affiliated with
-or endorsed by SNOMED International.
-
 ## Citation
 
-If you use `snomedkit` in research, please cite it (see [`CITATION.cff`](CITATION.cff)).
+If you use `snomedkit` in your research, please cite:
 
-## Licence
+> Castell-Díaz, J., Miñarro-Giménez, J. A., & Martínez-Costa, C. (2023). Supporting SNOMED CT
+> postcoordination with knowledge graph embeddings. *Journal of Biomedical Informatics*, 139,
+> 104297. https://doi.org/10.1016/j.jbi.2023.104297
 
-`snomedkit` is released under the [MIT licence](LICENSE).
+```bibtex
+@article{castelldiaz2023postcoordination,
+  title   = {Supporting {SNOMED CT} postcoordination with knowledge graph embeddings},
+  author  = {Castell-D{\'i}az, Javier and Mi{\~n}arro-Gim{\'e}nez, Jose Antonio and Mart{\'i}nez-Costa, Catalina},
+  journal = {Journal of Biomedical Informatics},
+  volume  = {139},
+  pages   = {104297},
+  year    = {2023},
+  doi     = {10.1016/j.jbi.2023.104297}
+}
+```

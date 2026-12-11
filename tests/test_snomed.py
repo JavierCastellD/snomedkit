@@ -1,0 +1,226 @@
+"""Tests for Snomed, using the made-up release in tests/fixtures/mini_rf2.
+
+Concept IDs below 10,000,000 are invented; the others are the real structural IDs.
+"""
+
+import pytest
+
+from snomedkit import ConceptNotFoundWarning, Snomed
+from snomedkit.constants import IS_A_ID, METADATA_ROOT, ROOT_CONCEPT
+
+from .conftest import MINI_RF2
+
+FINDING, BODY, PROCEDURE = 404684003, 123037004, 71388002
+DISORDER_1, DISORDER_2, COMBINED, NESTED, RETIRED = 1000001, 1000002, 1000004, 1000005, 1000009
+STRUCTURE, SUBSTRUCTURE, TEST_PROCEDURE = 2000001, 2000002, 3000001
+FINDING_SITE, ATTRIBUTE = 363698007, 410662002
+UNKNOWN = 999999999
+
+TERMINOLOGY = next(MINI_RF2.glob("*/Snapshot/Terminology"))
+
+
+def test_explicit_paths_match_from_release(snomed: Snomed) -> None:
+    explicit = Snomed(
+        con_path=next(TERMINOLOGY.glob("sct2_Concept_*")),
+        rel_path=next(TERMINOLOGY.glob("sct2_Relationship_*")),
+        desc_path=next(TERMINOLOGY.glob("sct2_Description_*")),
+        def_path=next(TERMINOLOGY.glob("sct2_TextDefinition_*")),
+    )
+    assert explicit.concepts == snomed.concepts
+    assert explicit.metadata == snomed.metadata
+
+
+# --------------------------------------------------------------------- loading
+
+
+def test_fsn_and_semantic_type(snomed: Snomed) -> None:
+    assert snomed.get_fsn(DISORDER_1) == "First test disorder"
+    assert snomed.get_semantic_type(DISORDER_1) == "disorder"
+    assert snomed.get_semantic_type(STRUCTURE) == "body structure"
+
+
+def test_fsn_with_parentheses_before_the_tag(snomed: Snomed) -> None:
+    assert snomed.get_fsn(NESTED) == "Nested (detail) test disorder"
+    assert snomed.get_semantic_type(NESTED) == "disorder"
+
+
+def test_descriptions_include_fsn_and_synonyms(snomed: Snomed) -> None:
+    assert snomed.get_descriptions(DISORDER_1) == ["First test disorder", "Disorder one"]
+
+
+def test_terms_are_read_verbatim(snomed: Snomed) -> None:
+    # With pandas' defaults, quotes broke rows and "NA" became NaN.
+    assert '"Quoted" disorder' in snomed.get_descriptions(DISORDER_2)
+    assert "NA" in snomed.get_descriptions(SUBSTRUCTURE)
+
+
+def test_inactive_description_is_skipped(snomed: Snomed) -> None:
+    assert "Old procedure name" not in snomed.get_descriptions(TEST_PROCEDURE)
+
+
+def test_inactive_concept_is_skipped(snomed: Snomed) -> None:
+    assert RETIRED not in snomed.concepts
+    assert RETIRED not in snomed.get_descendants(FINDING)
+
+
+def test_add_inactive_loads_inactive_content() -> None:
+    full = Snomed.from_release(MINI_RF2, add_inactive=True)
+    assert RETIRED in full.concepts
+    assert "Old procedure name" in full.get_descriptions(TEST_PROCEDURE)
+    assert (FINDING_SITE, SUBSTRUCTURE) in full.get_related_concepts(DISORDER_2)
+
+
+def test_text_definition(snomed: Snomed) -> None:
+    assert snomed.concepts[DISORDER_1].definition == "A made-up disorder used in tests."
+    assert snomed.concepts[DISORDER_2].definition == ""  # its definition is inactive
+
+
+def test_metadata_is_split_from_concepts(snomed: Snomed) -> None:
+    for sct_id in (METADATA_ROOT, ATTRIBUTE, IS_A_ID, FINDING_SITE):
+        assert sct_id in snomed.metadata
+        assert sct_id not in snomed.concepts
+    assert ROOT_CONCEPT in snomed.concepts
+    assert snomed.get_fsn(FINDING_SITE) == "Test finding site"
+    assert snomed.get_semantic_type(FINDING_SITE) == "attribute"
+
+
+def test_get_sct_concepts(snomed: Snomed) -> None:
+    concepts = snomed.get_sct_concepts(metadata=False)
+    metadata = snomed.get_sct_concepts(concepts=False)
+    assert DISORDER_1 in concepts and FINDING_SITE not in concepts
+    assert FINDING_SITE in metadata and DISORDER_1 not in metadata
+    assert sorted(snomed.get_sct_concepts()) == sorted(concepts + metadata)
+    assert snomed.get_sct_concepts(concepts=False, metadata=False) == []
+
+
+# --------------------------------------------------------------- relationships
+
+
+def test_related_concepts(snomed: Snomed) -> None:
+    assert snomed.get_related_concepts(DISORDER_1) == [
+        (IS_A_ID, FINDING),
+        (FINDING_SITE, STRUCTURE),
+    ]
+    assert snomed.get_related_concepts(DISORDER_1, filter_rels=[FINDING_SITE]) == [
+        (FINDING_SITE, STRUCTURE)
+    ]
+
+
+def test_inactive_relationship_is_skipped(snomed: Snomed) -> None:
+    assert snomed.get_related_concepts(DISORDER_2, filter_rels=[FINDING_SITE]) == []
+
+
+# ------------------------------------------------------------------- hierarchy
+
+
+def test_top_level_concept(snomed: Snomed) -> None:
+    assert snomed.get_top_level_concept(NESTED) == FINDING
+    assert snomed.get_top_level_concept(SUBSTRUCTURE) == BODY
+    assert snomed.get_top_level_concept(FINDING) == FINDING
+    assert snomed.get_top_level_concept(ROOT_CONCEPT) == ROOT_CONCEPT
+    assert snomed.get_top_level_concept(FINDING_SITE) == METADATA_ROOT
+
+
+def test_top_concept_list_follows_all_parents(snomed: Snomed) -> None:
+    top = {DISORDER_1, DISORDER_2, BODY}
+    assert snomed.get_top_concept_list(NESTED, top) == [DISORDER_1, DISORDER_2]
+    assert snomed.get_top_concept_list(DISORDER_1, top) == [DISORDER_1]
+    assert snomed.get_top_concept_list(SUBSTRUCTURE, [BODY]) == [BODY]
+    assert snomed.get_top_concept_list(TEST_PROCEDURE, top) == []
+
+
+def test_top_concept_list_never_returns_roots(snomed: Snomed) -> None:
+    assert snomed.get_top_concept_list(ROOT_CONCEPT, [ROOT_CONCEPT]) == []
+    assert snomed.get_top_concept_list(DISORDER_1, [ROOT_CONCEPT]) == []
+    assert snomed.get_top_concept_list(FINDING_SITE, [METADATA_ROOT, ATTRIBUTE]) == [ATTRIBUTE]
+
+
+def test_depth_follows_first_parent(snomed: Snomed) -> None:
+    assert snomed.get_depth(ROOT_CONCEPT) == 1
+    assert snomed.get_depth(FINDING) == 2
+    assert snomed.get_depth(COMBINED) == 4
+    assert snomed.get_depth(NESTED) == 5
+    assert snomed.get_depth(FINDING_SITE) == 4
+    assert snomed.get_depth(UNKNOWN) == -1
+
+
+def test_ancestors(snomed: Snomed) -> None:
+    assert snomed.get_ancestors(NESTED) == sorted(
+        [ROOT_CONCEPT, FINDING, DISORDER_1, DISORDER_2, COMBINED]
+    )
+    assert NESTED in snomed.get_ancestors(NESTED, include_self=True)
+
+
+def test_descendants(snomed: Snomed) -> None:
+    assert snomed.get_descendants(DISORDER_1) == [COMBINED, NESTED]
+    assert snomed.get_descendants(DISORDER_1, include_self=True) == [DISORDER_1, COMBINED, NESTED]
+    assert snomed.get_descendants(NESTED) == []
+
+
+def test_get_children_of_includes_the_concept_itself(snomed: Snomed) -> None:
+    assert snomed.get_children_of(DISORDER_2) == [DISORDER_2, COMBINED, NESTED]
+
+
+def test_leaf(snomed: Snomed) -> None:
+    assert snomed.is_leaf_concept(NESTED)
+    assert not snomed.is_leaf_concept(COMBINED)
+
+
+def test_is_child_of_and_is_parent_of(snomed: Snomed) -> None:
+    assert snomed.is_child_of(NESTED, DISORDER_2)  # through the second parent of COMBINED
+    assert snomed.is_child_of(NESTED, ROOT_CONCEPT)
+    assert not snomed.is_child_of(DISORDER_1, NESTED)
+    assert not snomed.is_child_of(NESTED, NESTED)
+    assert not snomed.is_child_of(UNKNOWN, ROOT_CONCEPT)
+    assert snomed.is_parent_of(FINDING, NESTED)
+    assert not snomed.is_parent_of(BODY, NESTED)
+
+
+def test_path_between_concepts(snomed: Snomed) -> None:
+    assert snomed.path_between_concepts(DISORDER_1, DISORDER_1) == [DISORDER_1]
+    assert snomed.path_between_concepts(NESTED, DISORDER_2) == [NESTED, COMBINED, DISORDER_2]
+    assert snomed.path_between_concepts(DISORDER_1, STRUCTURE) == [
+        DISORDER_1,
+        FINDING,
+        ROOT_CONCEPT,
+        BODY,
+        STRUCTURE,
+    ]
+
+
+def test_path_is_none_for_metadata(snomed: Snomed) -> None:
+    with pytest.warns(ConceptNotFoundWarning):
+        assert snomed.path_between_concepts(DISORDER_1, FINDING_SITE) is None
+
+
+# ------------------------------------------------------------ unknown concepts
+
+
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [
+        ("get_fsn", ""),
+        ("get_descriptions", []),
+        ("get_semantic_type", ""),
+        ("get_related_concepts", []),
+        ("get_top_level_concept", None),
+        ("get_ancestors", []),
+        ("get_descendants", []),
+        ("get_children_of", []),
+        ("is_leaf_concept", False),
+    ],
+)
+def test_unknown_concept_warns(snomed: Snomed, method: str, expected: object) -> None:
+    with pytest.warns(ConceptNotFoundWarning, match=str(UNKNOWN)):
+        assert getattr(snomed, method)(UNKNOWN) == expected
+
+
+def test_unknown_concept_in_top_concept_list_warns(snomed: Snomed) -> None:
+    with pytest.warns(ConceptNotFoundWarning):
+        assert snomed.get_top_concept_list(UNKNOWN, [FINDING]) == []
+
+
+def test_warning_points_at_the_caller(snomed: Snomed) -> None:
+    with pytest.warns(ConceptNotFoundWarning) as record:
+        snomed.get_fsn(UNKNOWN)
+    assert record[0].filename == __file__

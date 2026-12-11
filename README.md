@@ -34,10 +34,9 @@ Use of SNOMED CT requires a licence. It is free of charge in SNOMED Internationa
 and can be obtained through your National Release Centre or the SNOMED International
 [Member Licensing and Distribution Service (MLDS)](https://mlds.ihtsdotools.org/). Once your
 licence is approved, download the International Edition release package (a `.zip` file) from MLDS
-or your National Release Centre, and unzip it anywhere on your computer.
+or your National Release Centre. You don't need to unzip it.
 
-`snomedkit` reads the **Snapshot** files of the release. In the unzipped folder
-(`SnomedCT_InternationalRF2_PRODUCTION_<date>T<time>Z/`) these are:
+`snomedkit` reads the **Snapshot** files of the release:
 
 | File | Location in the release | Required |
 |---|---|---|
@@ -47,9 +46,69 @@ or your National Release Centre, and unzip it anywhere on your computer.
 | `sct2_TextDefinition_Snapshot-en_INT_<date>.txt` | `Snapshot/Terminology/` | no |
 | `der2_ssccRefset_MRCMAttributeRangeSnapshot_INT_<date>.txt` | `Snapshot/Refset/Metadata/` | only for domain and range rules |
 
-Descriptions and text definitions can also come from a national edition (for example, to work
-with terms in another language). Concepts and relationships are always read from the
-International Edition.
+To work with terms in another language, also download your national edition (for example, the
+Spanish edition). National editions only contain their own descriptions and text definitions, so
+they are always used together with the International Edition. For best results, use the
+International Edition release the national edition was built on.
+
+## Usage
+
+Point `Snomed.from_release` at the release `.zip` file (or the unzipped folder). It finds the
+Snapshot files itself.
+
+```python
+from snomedkit import Snomed
+
+snomed = Snomed.from_release("SnomedCT_InternationalRF2_PRODUCTION_20260101T120000Z.zip")
+
+mi = 22298006  # Myocardial infarction
+snomed.get_fsn(mi)  # 'Myocardial infarction'
+snomed.get_semantic_type(mi)  # 'disorder'
+snomed.get_descriptions(mi)  # FSN and synonyms
+snomed.get_related_concepts(mi)  # [(relationship type ID, destination ID), ...]
+snomed.get_top_level_concept(mi)  # 404684003 (Clinical finding)
+snomed.get_ancestors(mi)  # every concept above it in the is-a hierarchy
+snomed.get_descendants(mi)  # every concept below it
+```
+
+### National editions
+
+Pass the national edition as `extension`. Concepts and relationships come from the International
+Edition; descriptions and text definitions come from the national edition:
+
+```python
+snomed = Snomed.from_release(
+    "SnomedCT_InternationalRF2_PRODUCTION_20260101T120000Z.zip",
+    extension="SnomedCT_SpanishRelease-es_PRODUCTION_20260210T120000Z.zip",
+)
+snomed.get_fsn(22298006)  # 'infarto de miocardio'
+snomed.get_semantic_type(22298006)  # 'trastorno'
+```
+
+Semantic types are in the language of the descriptions (`trastorno` instead of `disorder`).
+
+If a package contains descriptions in several languages, choose one with `language`, e.g.
+`Snomed.from_release(release, language="fr")`.
+
+`snomedkit` warns when the national edition was built on a different International Edition
+release (`ReleaseMismatchWarning`), and when some concepts have no description in the chosen
+language (`MissingDescriptionsWarning`). Those concepts are kept, with an empty name.
+
+### Loading specific files
+
+You can also give the paths of the Snapshot files yourself:
+
+```python
+snomed = Snomed(
+    con_path="sct2_Concept_Snapshot_INT_<date>.txt",
+    rel_path="sct2_Relationship_Snapshot_INT_<date>.txt",
+    desc_path="sct2_Description_Snapshot-en_INT_<date>.txt",
+    def_path="sct2_TextDefinition_Snapshot-en_INT_<date>.txt",  # optional
+)
+```
+
+Looking up an ID that is not in the release returns an empty value and issues a
+`ConceptNotFoundWarning`.
 
 ## Citation
 

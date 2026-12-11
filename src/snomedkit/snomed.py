@@ -1,0 +1,441 @@
+"""Loading SNOMED CT from RF2 files and navigating its is-a hierarchy."""
+
+from __future__ import annotations
+
+import re
+import warnings
+from collections import deque
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+from ._rf2 import (
+    ReleaseFiles,
+    RF2Source,
+    StrPath,
+    extension_base_version,
+    find_release_files,
+    read_columns,
+)
+from .constants import FULLY_SPECIFIED_NAME_ID, IS_A_ID, METADATA_ROOT, ROOT_CONCEPT, TOP_CONCEPTS
+
+# "Heart attack (disorder)" -> ("Heart attack", "disorder"). The semantic tag is the last
+# parenthesised group at the end of the fully specified name.
+_FSN_RE = re.compile(r"^(.+?)\s*\(([^()]+)\)\s*$")
+
+
+class ConceptNotFoundWarning(UserWarning):
+    """Issued when a concept ID is not in the loaded SNOMED CT release."""
+
+
+class MissingDescriptionsWarning(UserWarning):
+    """Issued when some loaded concepts have no description in the descriptions file."""
+
+
+class ReleaseMismatchWarning(UserWarning):
+    """Issued when an extension was built on a different International Edition release."""
+
+
+@dataclass(slots=True)
+class Concept:
+    """A SNOMED CT concept as loaded by :class:`Snomed`.
+
+    Attributes:
+        id: SNOMED CT identifier (SCTID).
+        fsn: Fully specified name without its semantic tag.
+        semantic_type: The semantic tag of the FSN, e.g. ``"disorder"``.
+        descriptions: All active terms of the concept, the FSN (without tag) included.
+        definition: Text definition, or ``""`` if there is none.
+        relations: ``(relationship type ID, destination concept ID)`` pairs.
+        parents: Destination IDs of the concept's |Is a| relationships, in file order.
+        children: IDs of the concepts that have an |Is a| relationship to this one.
+    """
+
+    id: int
+    fsn: str = ""
+    semantic_type: str = ""
+    descriptions: list[str] = field(default_factory=list)
+    definition: str = ""
+    relations: list[tuple[int, int]] = field(default_factory=list)
+    parents: list[int] = field(default_factory=list)
+    children: list[int] = field(default_factory=list)
+
+
+def _require(files: ReleaseFiles, kinds: Iterable[str], release: StrPath) -> None:
+    missing = [kind for kind in kinds if getattr(files, kind) is None]
+    if missing:
+        raise FileNotFoundError(f"No {' or '.join(missing)} file found in {release}")
+
+
+def _warn_not_found(sct_id: int) -> None:
+    warnings.warn(
+        f"Concept {sct_id} was not found in this version of SNOMED CT.",
+        ConceptNotFoundWarning,
+        stacklevel=3,
+    )
+
+
+class Snomed:
+    """The SNOMED CT terminology, loaded from the files of an RF2 release.
+
+    Concepts are split in two dictionaries that map SCTIDs to :class:`Concept` objects:
+
+    Attributes:
+        concepts: Every concept outside the metadata hierarchy.
+        metadata: The concepts under |SNOMED CT Model Component| (900000000000441003),
+            such as relationship types.
+    """
+
+    def __init__(
+        self,
+        con_path: RF2Source,
+        rel_path: RF2Source,
+        desc_path: RF2Source,
+        def_path: RF2Source | None = None,
+        add_inactive: bool = False,
+    ) -> None:
+        """Load SNOMED CT from RF2 Snapshot files.
+
+        The concepts are the (active) concepts of the concepts file. Descriptions and text
+        definitions are attached to them; a concept with no description is kept, with an
+        empty FSN and semantic type, and a :class:`MissingDescriptionsWarning` is issued.
+
+        Parameters:
+            con_path: Concepts file of the International Edition.
+            rel_path: Relationships file of the International Edition.
+            desc_path: Descriptions file, from the International Edition or a national edition.
+            def_path: Text definitions file (optional), from the International Edition or a
+                national edition.
+            add_inactive: Also load inactive concepts, descriptions and relationships.
+        """
+        concepts: dict[int, Concept] = {
+            int(raw_id): Concept(int(raw_id))
+            for raw_id, active in read_columns(con_path, ("id", "active"))
+            if add_inactive or active == "1"
+        }
+
+        for raw_id, active, type_id, term in read_columns(
+            desc_path, ("conceptId", "active", "typeId", "term")
+        ):
+            concept = concepts.get(int(raw_id))
+            if concept is None or not (add_inactive or active == "1"):
+                continue
+
+            if int(type_id) == FULLY_SPECIFIED_NAME_ID:
+                match = _FSN_RE.match(term)
+                if match is not None:
+                    concept.fsn = match.group(1).strip()
+                    concept.semantic_type = match.group(2).strip()
+                else:
+                    concept.fsn = term
+                term = concept.fsn
+            if term not in concept.descriptions:
+                concept.descriptions.append(term)
+
+        without_terms = sum(1 for c in concepts.values() if not c.descriptions)
+        if without_terms:
+            warnings.warn(
+                f"{without_terms} concepts have no description in {desc_path}. They are kept, "
+                "with an empty FSN and semantic type. This usually means the descriptions come "
+                "from an edition built on a different International Edition release.",
+                MissingDescriptionsWarning,
+                stacklevel=2,
+            )
+
+        if def_path is not None:
+            for active, raw_id, term in read_columns(def_path, ("active", "conceptId", "term")):
+                sct_id = int(raw_id)
+                if (add_inactive or active == "1") and sct_id in concepts:
+                    concepts[sct_id].definition = term
+
+        for active, raw_source, raw_dest, raw_type in read_columns(
+            rel_path, ("active", "sourceId", "destinationId", "typeId")
+        ):
+            source_id, dest_id, type_id_int = int(raw_source), int(raw_dest), int(raw_type)
+            if (add_inactive or active == "1") and source_id in concepts and dest_id in concepts:
+                concepts[source_id].relations.append((type_id_int, dest_id))
+                if type_id_int == IS_A_ID:
+                    concepts[source_id].parents.append(dest_id)
+                    concepts[dest_id].children.append(source_id)
+
+        # Move the metadata hierarchy to its own dictionary.
+        self.metadata: dict[int, Concept] = {}
+        to_visit = deque([METADATA_ROOT] if METADATA_ROOT in concepts else [])
+        while to_visit:
+            sct_id = to_visit.popleft()
+            if sct_id in self.metadata:
+                continue
+            concept = concepts.pop(sct_id)
+            to_visit.extend(concept.children)
+            self.metadata[sct_id] = concept
+
+        self.concepts: dict[int, Concept] = concepts
+
+    @classmethod
+    def from_release(
+        cls,
+        release: StrPath,
+        extension: StrPath | None = None,
+        language: str | None = None,
+        add_inactive: bool = False,
+    ) -> Snomed:
+        """Load SNOMED CT from an RF2 release, given as its .zip file or unzipped folder.
+
+        The Snapshot files are found automatically.
+
+        Parameters:
+            release: The International Edition (.zip or folder). Concepts and relationships
+                always come from it.
+            extension: A national edition or extension (.zip or folder), such as the Spanish
+                edition. If given, descriptions and text definitions come from it instead.
+            language: Language code of the descriptions to use (e.g. ``"es"``). Only needed when
+                the package providing descriptions has several languages.
+            add_inactive: Also load inactive concepts, descriptions and relationships.
+
+        Issues a :class:`ReleaseMismatchWarning` if ``extension`` was built on a different
+        International Edition release than ``release``.
+        """
+        base = find_release_files(release, kinds=("concepts", "relationships"))
+        _require(base, ("concepts", "relationships"), release)
+
+        terms_source = extension if extension is not None else release
+        kinds = ["descriptions", "text_definitions"]
+        if extension is not None:
+            kinds.append("module_dependency")
+        terms = find_release_files(terms_source, kinds=kinds, language=language)
+        _require(terms, ("descriptions",), terms_source)
+
+        if terms.module_dependency is not None:
+            built_on = extension_base_version(terms.module_dependency)
+            if built_on is not None and base.version is not None and built_on != base.version:
+                warnings.warn(
+                    f"The extension {extension} was built on the International Edition of "
+                    f"{built_on}, but the International Edition loaded is from {base.version}. "
+                    "Concepts added or changed between them may lack descriptions.",
+                    ReleaseMismatchWarning,
+                    stacklevel=2,
+                )
+
+        return cls(
+            base.concepts,
+            base.relationships,
+            terms.descriptions,
+            terms.text_definitions,
+            add_inactive=add_inactive,
+        )
+
+    # ------------------------------------------------------------------ lookups
+
+    def get_concept(self, sct_id: int) -> Concept | None:
+        """Return the :class:`Concept` for an ID (metadata included), or ``None``."""
+        return self.concepts.get(sct_id) or self.metadata.get(sct_id)
+
+    def get_fsn(self, sct_id: int) -> str:
+        """Return the fully specified name (without semantic tag), or ``""`` if not found."""
+        concept = self.get_concept(sct_id)
+        if concept is None:
+            _warn_not_found(sct_id)
+            return ""
+        return concept.fsn
+
+    def get_descriptions(self, sct_id: int) -> list[str]:
+        """Return the terms of a concept, or ``[]`` if not found."""
+        concept = self.get_concept(sct_id)
+        if concept is None:
+            _warn_not_found(sct_id)
+            return []
+        return concept.descriptions
+
+    def get_semantic_type(self, sct_id: int) -> str:
+        """Return the semantic tag of the concept's FSN (e.g. ``"disorder"``), or ``""``."""
+        concept = self.get_concept(sct_id)
+        if concept is None:
+            _warn_not_found(sct_id)
+            return ""
+        return concept.semantic_type
+
+    def get_related_concepts(
+        self, sct_id: int, filter_rels: Iterable[int] | None = None
+    ) -> list[tuple[int, int]]:
+        """Return ``(relationship type ID, destination concept ID)`` pairs for a concept.
+
+        Parameters:
+            sct_id: ID of the source concept.
+            filter_rels: If given, only relationships of these types are returned.
+        """
+        concept = self.get_concept(sct_id)
+        if concept is None:
+            _warn_not_found(sct_id)
+            return []
+        if filter_rels is None:
+            return list(concept.relations)
+        wanted = set(filter_rels)
+        return [(rel_id, dest_id) for rel_id, dest_id in concept.relations if rel_id in wanted]
+
+    def get_sct_concepts(self, concepts: bool = True, metadata: bool = True) -> list[int]:
+        """Return the IDs of the loaded concepts, metadata concepts, or both."""
+        ids: list[int] = []
+        if concepts:
+            ids += list(self.concepts)
+        if metadata:
+            ids += list(self.metadata)
+        return ids
+
+    # ---------------------------------------------------------------- hierarchy
+
+    def get_ancestors(self, sct_id: int, include_self: bool = False) -> list[int]:
+        """Return every concept above ``sct_id`` in the is-a hierarchy (sorted IDs)."""
+        if self.get_concept(sct_id) is None:
+            _warn_not_found(sct_id)
+            return []
+        found = self._closure(sct_id, "parents")
+        if not include_self:
+            found.discard(sct_id)
+        return sorted(found)
+
+    def get_descendants(self, sct_id: int, include_self: bool = False) -> list[int]:
+        """Return every concept below ``sct_id`` in the is-a hierarchy (sorted IDs)."""
+        if self.get_concept(sct_id) is None:
+            _warn_not_found(sct_id)
+            return []
+        found = self._closure(sct_id, "children")
+        if not include_self:
+            found.discard(sct_id)
+        return sorted(found)
+
+    def get_children_of(self, sct_id: int) -> list[int]:
+        """Return ``sct_id`` and all its descendants, not only its direct children.
+
+        Kept for compatibility; prefer :meth:`get_descendants`.
+        """
+        return self.get_descendants(sct_id, include_self=True)
+
+    def get_top_level_concept(self, sct_id: int) -> int | None:
+        """Return which of the 19 top-level concepts ``sct_id`` belongs to.
+
+        The root and metadata root return themselves. Returns ``None`` if the concept is not
+        found or is not connected to the hierarchy.
+        """
+        current = sct_id
+        for _ in range(len(self.concepts) + len(self.metadata) + 1):
+            if current in TOP_CONCEPTS or current in (ROOT_CONCEPT, METADATA_ROOT):
+                return current
+            concept = self.get_concept(current)
+            if concept is None:
+                _warn_not_found(current)
+                return None
+            if not concept.parents:
+                return None
+            current = concept.parents[0]
+        return None  # cycle in the is-a relationships
+
+    def get_top_concept_list(self, sct_id: int, top_list: Iterable[int]) -> list[int]:
+        """Return the concepts of ``top_list`` that are ``sct_id`` or one of its ancestors.
+
+        The root and metadata root are never returned. The result is sorted.
+        """
+        if sct_id in (ROOT_CONCEPT, METADATA_ROOT):
+            return []
+        if self.get_concept(sct_id) is None:
+            _warn_not_found(sct_id)
+            return []
+        targets = top_list if isinstance(top_list, (set, frozenset)) else set(top_list)
+        ancestors = self._closure(sct_id, "parents", stop=(ROOT_CONCEPT, METADATA_ROOT))
+        return sorted(a for a in ancestors if a in targets)
+
+    def get_depth(self, sct_id: int) -> int:
+        """Return how deep a concept is in the is-a hierarchy; the root has depth 1.
+
+        Follows the first parent of each concept (in file order). Returns -1 if the concept
+        is not found or has no parents.
+        """
+        current = sct_id
+        for steps in range(len(self.concepts) + len(self.metadata) + 1):
+            if current == ROOT_CONCEPT:
+                return steps + 1
+            concept = self.get_concept(current)
+            if concept is None or not concept.parents:
+                return steps - 1
+            current = concept.parents[0]
+        return -1  # cycle in the is-a relationships
+
+    def is_leaf_concept(self, sct_id: int) -> bool:
+        """Return whether the concept has no children. ``False`` if it is not found."""
+        concept = self.get_concept(sct_id)
+        if concept is None:
+            _warn_not_found(sct_id)
+            return False
+        return not concept.children
+
+    def is_child_of(self, sct_id_A: int, sct_id_B: int) -> bool:
+        """Return whether A is a descendant (direct or not) of B."""
+        if self.get_concept(sct_id_A) is None:
+            return False
+        seen = {sct_id_A}
+        to_visit = deque([sct_id_A])
+        while to_visit:
+            concept = self.get_concept(to_visit.popleft())
+            if concept is None:
+                continue
+            for parent_id in concept.parents:
+                if parent_id == sct_id_B:
+                    return True
+                if parent_id not in seen:
+                    seen.add(parent_id)
+                    to_visit.append(parent_id)
+        return False
+
+    def is_parent_of(self, sct_id_A: int, sct_id_B: int) -> bool:
+        """Return whether A is an ancestor (direct or not) of B."""
+        return self.is_child_of(sct_id_B, sct_id_A)
+
+    def path_between_concepts(self, sct_id_A: int, sct_id_B: int) -> list[int] | None:
+        """Return the shortest path from A to B moving up or down is-a relationships.
+
+        Both ends are included. Metadata concepts are not traversed. Returns ``None`` if A or B
+        is not a (non-metadata) concept, or if no path exists.
+        """
+        for sct_id in (sct_id_A, sct_id_B):
+            if sct_id not in self.concepts:
+                warnings.warn(
+                    f"Concept {sct_id} was not found in SNOMED CT.",
+                    ConceptNotFoundWarning,
+                    stacklevel=2,
+                )
+                return None
+        if sct_id_A == sct_id_B:
+            return [sct_id_A]
+
+        visited = {sct_id_A}
+        to_visit = deque([(sct_id_A, [sct_id_A])])
+        while to_visit:
+            current, path = to_visit.popleft()
+            concept = self.concepts[current]
+            for neighbour in concept.children + concept.parents:
+                if neighbour not in self.concepts:
+                    continue
+                if neighbour == sct_id_B:
+                    return [*path, neighbour]
+                if neighbour not in visited:
+                    visited.add(neighbour)
+                    to_visit.append((neighbour, [*path, neighbour]))
+        return None
+
+    # ---------------------------------------------------------------- internals
+
+    def _closure(self, sct_id: int, direction: str, stop: Iterable[int] = ()) -> set[int]:
+        """IDs reachable from ``sct_id`` (itself included) via ``parents`` or ``children``.
+
+        Concepts in ``stop`` are neither included nor expanded.
+        """
+        stop_set = set(stop)
+        found = {sct_id}
+        to_visit = deque([sct_id])
+        while to_visit:
+            concept = self.get_concept(to_visit.popleft())
+            if concept is None:
+                continue
+            for next_id in getattr(concept, direction):
+                if next_id not in found and next_id not in stop_set:
+                    found.add(next_id)
+                    to_visit.append(next_id)
+        return found

@@ -3,9 +3,12 @@
 Concept IDs below 10,000,000 are invented; the others are the real structural IDs.
 """
 
+import shutil
+from pathlib import Path
+
 import pytest
 
-from snomedkit import ConceptNotFoundWarning, Snomed
+from snomedkit import Concept, ConceptNotFoundWarning, MissingDescriptionsWarning, Snomed
 from snomedkit.constants import IS_A_ID, METADATA_ROOT, ROOT_CONCEPT
 
 from .conftest import MINI_RF2
@@ -28,6 +31,45 @@ def test_explicit_paths_match_from_release(snomed: Snomed) -> None:
     )
     assert explicit.concepts == snomed.concepts
     assert explicit.metadata == snomed.metadata
+
+
+def test_files_only_positional_and_without_definitions(snomed: Snomed) -> None:
+    # The call the original code used: plain string paths, in this order.
+    loaded = Snomed(
+        str(next(TERMINOLOGY.glob("sct2_Concept_*"))),
+        str(next(TERMINOLOGY.glob("sct2_Relationship_*"))),
+        str(next(TERMINOLOGY.glob("sct2_Description_*"))),
+    )
+    assert loaded.concepts.keys() == snomed.concepts.keys()
+    assert loaded.metadata == snomed.metadata
+    assert loaded.get_fsn(DISORDER_1) == "First test disorder"
+    assert loaded.concepts[DISORDER_1].definition == ""
+
+
+# ----------------------------------------------------------- concept attributes
+
+
+def test_concept_attributes(snomed: Snomed) -> None:
+    assert snomed.get_concept(DISORDER_1) == Concept(
+        id=DISORDER_1,
+        fsn="First test disorder",
+        semantic_type="disorder",
+        descriptions=["First test disorder", "Disorder one"],
+        definition="A made-up disorder used in tests.",
+        relations=[(IS_A_ID, FINDING), (FINDING_SITE, STRUCTURE)],
+        parents=[FINDING],
+        children=[COMBINED],
+    )
+
+
+def test_parents_are_in_file_order(snomed: Snomed) -> None:
+    assert snomed.concepts[COMBINED].parents == [DISORDER_1, DISORDER_2]
+
+
+def test_get_concept(snomed: Snomed) -> None:
+    assert snomed.get_concept(DISORDER_1) is snomed.concepts[DISORDER_1]
+    assert snomed.get_concept(FINDING_SITE) is snomed.metadata[FINDING_SITE]
+    assert snomed.get_concept(UNKNOWN) is None
 
 
 # --------------------------------------------------------------------- loading
@@ -191,6 +233,53 @@ def test_path_between_concepts(snomed: Snomed) -> None:
 def test_path_is_none_for_metadata(snomed: Snomed) -> None:
     with pytest.warns(ConceptNotFoundWarning):
         assert snomed.path_between_concepts(DISORDER_1, FINDING_SITE) is None
+
+
+# --------------------------------------------------------------- unusual data
+
+
+def _append(folder: Path, pattern: str, *rows: str) -> None:
+    with open(next(folder.rglob(pattern)), "a", encoding="utf-8", newline="") as f:
+        f.writelines(row.replace(" | ", "\t") + "\r\n" for row in rows)
+
+
+def test_concept_outside_the_hierarchy_and_without_tag(tmp_path: Path) -> None:
+    shutil.copytree(MINI_RF2, tmp_path, dirs_exist_ok=True)
+    _append(tmp_path, "sct2_Concept_*", "1000010 | 20260101 | 1 | 0 | 0")
+    _append(
+        tmp_path,
+        "sct2_Description_*",
+        "1 | 20260101 | 1 | 0 | 1000010 | en | 900000000000003001 | Loose concept | 0",
+    )
+    loaded = Snomed.from_release(tmp_path)
+    assert loaded.get_fsn(1000010) == "Loose concept"
+    assert loaded.get_semantic_type(1000010) == ""
+    assert loaded.get_top_level_concept(1000010) is None
+    assert loaded.get_depth(1000010) == -1
+    assert loaded.path_between_concepts(1000010, DISORDER_1) is None
+
+
+def test_cyclic_hierarchy_does_not_hang(tmp_path: Path) -> None:
+    shutil.copytree(MINI_RF2, tmp_path, dirs_exist_ok=True)
+    _append(
+        tmp_path,
+        "sct2_Concept_*",
+        "1000011 | 20260101 | 1 | 0 | 0",
+        "1000012 | 20260101 | 1 | 0 | 0",
+    )
+    _append(
+        tmp_path,
+        "sct2_Relationship_*",
+        f"1 | 20260101 | 1 | 0 | 1000011 | 1000012 | 0 | {IS_A_ID} | 0 | 0",
+        f"2 | 20260101 | 1 | 0 | 1000012 | 1000011 | 0 | {IS_A_ID} | 0 | 0",
+    )
+    with pytest.warns(MissingDescriptionsWarning, match="2 concepts"):
+        loaded = Snomed.from_release(tmp_path)
+    assert loaded.get_top_level_concept(1000011) is None
+    assert loaded.get_depth(1000011) == -1
+    assert loaded.get_ancestors(1000011) == [1000012]
+    assert loaded.get_descendants(1000011) == [1000012]
+    assert not loaded.is_child_of(1000011, ROOT_CONCEPT)
 
 
 # ------------------------------------------------------------ unknown concepts

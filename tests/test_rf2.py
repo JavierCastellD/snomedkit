@@ -14,7 +14,7 @@ def test_find_release_files_in_folder() -> None:
     assert Path(files.descriptions).name == "sct2_Description_Snapshot-en_INT_20260101.txt"
     assert Path(files.relationships).name == "sct2_Relationship_Snapshot_INT_20260101.txt"
     assert files.text_definitions is not None
-    assert files.mrcm_attribute_range is None
+    assert files.mrcm_attribute_range is not None
     assert files.version == "20260101"
 
 

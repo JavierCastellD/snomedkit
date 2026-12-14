@@ -73,11 +73,11 @@ def _require(files: ReleaseFiles, kinds: Iterable[str], release: StrPath) -> Non
         raise FileNotFoundError(f"No {' or '.join(missing)} file found in {release}")
 
 
-def _warn_not_found(sct_id: int) -> None:
+def _warn_not_found(sct_id: int, stacklevel: int = 3) -> None:
     warnings.warn(
         f"Concept {sct_id} was not found in this version of SNOMED CT.",
         ConceptNotFoundWarning,
-        stacklevel=3,
+        stacklevel=stacklevel,
     )
 
 

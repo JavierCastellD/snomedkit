@@ -18,6 +18,8 @@ Changes are listed relative to the original in-house code this package is based 
   description.
 - `Snomed.get_ancestors()`, `Snomed.get_descendants()` (both with `include_self`) and
   `Snomed.get_concept()`.
+- `SnomedRulesFilter.from_release(snomed, release)` finds the rules file in the release, and
+  `content` chooses between the rules for precoordinated and postcoordinated content.
 - `Snomed.is_active()` and `Concept.active` tell whether a concept is active. `is_active()` also
   recognises inactive concepts when they were not loaded (`add_inactive=False`).
 - `ConceptNotFoundWarning`, issued when an ID is not in the release, so it can be filtered.
@@ -34,6 +36,9 @@ Changes are listed relative to the original in-house code this package is based 
   of the original code.
 - `path_between_concepts` searches from both ends at once, which is much faster on a full release.
   It returns the same paths.
+- `SnomedRulesFilter` keeps its rules in `.rules` instead of the `dom_range_rel`, `dom_rel_range`,
+  `possible_domains` and `possible_ranges` attributes. Its methods return sorted lists, and no
+  longer warn when a concept simply has no rules.
 - Concepts are `Concept` objects (`.fsn`, `.semantic_type`, `.descriptions`, `.definition`,
   `.relations`, `.parents`, `.children`) instead of dictionaries. `.relations` holds
   `(relationship type ID, destination ID)` pairs; the original stored `[destination, type]`.
@@ -45,6 +50,9 @@ Changes are listed relative to the original in-house code this package is based 
 - pandas is no longer a dependency.
 
 ### Fixed
+- `SnomedRulesFilter` ignores withdrawn (inactive) rules, and distinguishes rules that accept a
+  concept and its descendants, only its descendants, or only the concept itself. The original
+  treated all of them as the first kind.
 - `add_inactive=True` no longer alters active concepts. Retired is-a relationships were mixed into
   the hierarchy, creating cycles and wrong ancestors, and retired names and definitions could
   replace current ones. Inactive concepts are now outside the hierarchy; their old relationships

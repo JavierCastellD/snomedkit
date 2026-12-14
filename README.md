@@ -110,6 +110,29 @@ If a package contains descriptions in several languages, choose one with `langua
 release (`ReleaseMismatchWarning`), and when some concepts have no description in the chosen
 language (`MissingDescriptionsWarning`). Those concepts are kept, with an empty name.
 
+### Domain and range rules
+
+`SnomedRulesFilter` tells which relationships the SNOMED CT concept model (MRCM) allows for a
+concept, and with which values:
+
+```python
+from snomedkit import SnomedRulesFilter
+
+release = "SnomedCT_InternationalRF2_PRODUCTION_20260101T120000Z.zip"
+rules = SnomedRulesFilter.from_release(snomed, release)
+
+finding_site, heart = 363698007, 80891009
+rules.get_possible_relations(mi)  # relationship types a myocardial infarction can have
+rules.get_relations(mi, heart)  # those that can point to the heart
+rules.get_ranges(mi, finding_site)  # concepts that define the valid values
+rules.is_in_valid_range(mi, finding_site, heart)  # True
+rules.is_in_valid_range(mi, finding_site, mi)  # False: not a body structure
+```
+
+Some rules differ between the concepts of a release and the expressions you build yourself. All
+rules are used by default; choose one set with `content="precoordinated"` or
+`content="postcoordinated"`.
+
 ### Loading specific files
 
 You can also give the paths of the Snapshot files yourself:

@@ -1,5 +1,6 @@
 """snomedkit: tools for working with SNOMED CT RF2 releases in Python."""
 
+from .rules import SnomedRulesFilter
 from .snomed import (
     Concept,
     ConceptNotFoundWarning,
@@ -16,5 +17,6 @@ __all__ = [
     "MissingDescriptionsWarning",
     "ReleaseMismatchWarning",
     "Snomed",
+    "SnomedRulesFilter",
     "__version__",
 ]

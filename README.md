@@ -71,6 +71,18 @@ snomed.get_ancestors(mi)  # every concept above it in the is-a hierarchy
 snomed.get_descendants(mi)  # every concept below it
 ```
 
+### Inactive concepts
+
+By default only active concepts are loaded, but `is_active` also recognises the inactive ones:
+
+```python
+snomed.is_active(22298006)  # True
+snomed.is_active(100005)  # False: in the release, but inactive
+```
+
+To load them too, use `Snomed.from_release(release, add_inactive=True)`. This also loads inactive
+descriptions and relationships. Each concept then has its status in `.active`.
+
 ### National editions
 
 Pass the national edition as `extension`. Concepts and relationships come from the International

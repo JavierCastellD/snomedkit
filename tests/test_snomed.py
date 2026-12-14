@@ -4,6 +4,7 @@ Concept IDs below 10,000,000 are invented; the others are the real structural ID
 """
 
 import shutil
+import warnings
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,7 @@ def test_concept_attributes(snomed: Snomed) -> None:
         relations=[(IS_A_ID, FINDING), (FINDING_SITE, STRUCTURE)],
         parents=[FINDING],
         children=[COMBINED],
+        active=True,
     )
 
 
@@ -110,6 +112,18 @@ def test_add_inactive_loads_inactive_content() -> None:
     assert RETIRED in full.concepts
     assert "Old procedure name" in full.get_descriptions(TEST_PROCEDURE)
     assert (FINDING_SITE, SUBSTRUCTURE) in full.get_related_concepts(DISORDER_2)
+
+
+def test_is_active(snomed: Snomed) -> None:
+    full = Snomed.from_release(MINI_RF2, add_inactive=True)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # a known inactive concept is not "not found"
+        for loaded in (snomed, full):
+            assert loaded.is_active(DISORDER_1)
+            assert loaded.is_active(FINDING_SITE)  # metadata
+            assert not loaded.is_active(RETIRED)
+    assert full.concepts[DISORDER_1].active
+    assert not full.concepts[RETIRED].active
 
 
 def test_text_definition(snomed: Snomed) -> None:
@@ -297,6 +311,7 @@ def test_cyclic_hierarchy_does_not_hang(tmp_path: Path) -> None:
         ("get_descendants", []),
         ("get_children_of", []),
         ("is_leaf_concept", False),
+        ("is_active", False),
     ],
 )
 def test_unknown_concept_warns(snomed: Snomed, method: str, expected: object) -> None:

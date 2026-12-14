@@ -48,6 +48,8 @@ class Concept:
         relations: ``(relationship type ID, destination concept ID)`` pairs.
         parents: Destination IDs of the concept's |Is a| relationships, in file order.
         children: IDs of the concepts that have an |Is a| relationship to this one.
+        active: Whether the concept is active. Inactive concepts are only loaded with
+            ``add_inactive=True``.
     """
 
     id: int
@@ -58,6 +60,7 @@ class Concept:
     relations: list[tuple[int, int]] = field(default_factory=list)
     parents: list[int] = field(default_factory=list)
     children: list[int] = field(default_factory=list)
+    active: bool = True
 
 
 def _require(files: ReleaseFiles, kinds: Iterable[str], release: StrPath) -> None:
@@ -107,11 +110,17 @@ class Snomed:
                 national edition.
             add_inactive: Also load inactive concepts, descriptions and relationships.
         """
-        concepts: dict[int, Concept] = {
-            int(raw_id): Concept(int(raw_id))
-            for raw_id, active in read_columns(con_path, ("id", "active"))
-            if add_inactive or active == "1"
-        }
+        concepts: dict[int, Concept] = {}
+        # Kept even when inactive concepts are not loaded, so is_active() can tell them apart
+        # from unknown IDs.
+        self._inactive_ids: set[int] = set()
+        for raw_id, active in read_columns(con_path, ("id", "active")):
+            sct_id = int(raw_id)
+            is_active = active == "1"
+            if not is_active:
+                self._inactive_ids.add(sct_id)
+            if add_inactive or is_active:
+                concepts[sct_id] = Concept(sct_id, active=is_active)
 
         for raw_id, active, type_id, term in read_columns(
             desc_path, ("conceptId", "active", "typeId", "term")
@@ -228,6 +237,20 @@ class Snomed:
     def get_concept(self, sct_id: int) -> Concept | None:
         """Return the :class:`Concept` for an ID (metadata included), or ``None``."""
         return self.concepts.get(sct_id) or self.metadata.get(sct_id)
+
+    def is_active(self, sct_id: int) -> bool:
+        """Return whether a concept is active in the International Edition loaded.
+
+        Works for inactive concepts even if they were not loaded (``add_inactive=False``).
+        Returns ``False`` with a :class:`ConceptNotFoundWarning` if the ID is not in the
+        release at all.
+        """
+        if sct_id in self._inactive_ids:
+            return False
+        if self.get_concept(sct_id) is None:
+            _warn_not_found(sct_id)
+            return False
+        return True
 
     def get_fsn(self, sct_id: int) -> str:
         """Return the fully specified name (without semantic tag), or ``""`` if not found."""

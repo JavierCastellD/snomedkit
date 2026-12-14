@@ -18,6 +18,8 @@ Changes are listed relative to the original in-house code this package is based 
   description.
 - `Snomed.get_ancestors()`, `Snomed.get_descendants()` (both with `include_self`) and
   `Snomed.get_concept()`.
+- `Snomed.is_active()` and `Concept.active` tell whether a concept is active. `is_active()` also
+  recognises inactive concepts when they were not loaded (`add_inactive=False`).
 - `ConceptNotFoundWarning`, issued when an ID is not in the release, so it can be filtered.
 
 ### Changed

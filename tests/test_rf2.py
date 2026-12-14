@@ -107,6 +107,20 @@ def test_read_columns_selects_by_name(tmp_path: Path) -> None:
     assert list(read_columns(path, ["c", "b"])) == [("3", '"x'), ("6", "NA")]
 
 
+def test_read_columns_active_only(tmp_path: Path) -> None:
+    path = tmp_path / "file.txt"
+    path.write_text("id\tactive\tterm\n1\t1\ta\n2\t0\tb\n\n3\t1\tc\n", encoding="utf-8")
+    assert list(read_columns(path, ["term"], active_only=True)) == [("a",), ("c",)]
+    assert list(read_columns(path, ["id"])) == [("1",), ("2",), ("3",)]
+
+
+def test_read_columns_keeps_unusual_characters(tmp_path: Path) -> None:
+    # Only a newline ends a row, and a trailing empty column is kept.
+    path = tmp_path / "file.txt"
+    path.write_bytes("id\tterm\tnote\r\n1\tx\u2028y\x0bz\t\r\n".encode())
+    assert list(read_columns(path, ["term", "note"])) == [("x\u2028y\x0bz", "")]
+
+
 def test_read_columns_from_zip(tmp_path: Path) -> None:
     files = find_release_files(zip_folder(MINI_RF2, tmp_path / "release.zip"))
     rows = list(read_columns(files.concepts, ["id", "active"]))

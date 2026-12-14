@@ -126,6 +126,60 @@ def test_is_active(snomed: Snomed) -> None:
     assert not full.concepts[RETIRED].active
 
 
+def test_add_inactive_does_not_change_active_concepts(snomed: Snomed, tmp_path: Path) -> None:
+    shutil.copytree(MINI_RF2, tmp_path, dirs_exist_ok=True)
+    fsn, definition = 900000000000003001, 900000000000550004
+    _append(
+        tmp_path,
+        "sct2_Description_*",
+        f"1 | 20200101 | 0 | 0 | {DISORDER_1} | en | {fsn} | Old name (finding) | 0",
+        f"2 | 20200101 | 0 | 0 | {RETIRED} | en | {fsn} | Older retired name (finding) | 0",
+    )
+    _append(
+        tmp_path,
+        "sct2_TextDefinition_*",
+        f"3 | 20200101 | 0 | 0 | {DISORDER_1} | en | {definition} | Old definition. | 0",
+    )
+    _append(  # a retired is-a that would create a cycle
+        tmp_path,
+        "sct2_Relationship_*",
+        f"4 | 20200101 | 0 | 0 | {DISORDER_1} | {NESTED} | 0 | {IS_A_ID} | 0 | 0",
+    )
+    full = Snomed.from_release(tmp_path, add_inactive=True)
+
+    for sct_id in snomed.get_sct_concepts():
+        expected, loaded = snomed.get_concept(sct_id), full.get_concept(sct_id)
+        for name in ("fsn", "semantic_type", "definition", "parents"):
+            assert getattr(loaded, name) == getattr(expected, name)
+        assert [c for c in loaded.children if c != RETIRED] == expected.children
+        assert (sct_id in full.metadata) == (sct_id in snomed.metadata)
+
+    # The retired content is still there.
+    assert "Old name" in full.get_descriptions(DISORDER_1)
+    assert (IS_A_ID, NESTED) in full.get_related_concepts(DISORDER_1)
+    assert full.get_fsn(RETIRED) == "Retired test disorder"
+
+
+def test_inactive_concept_can_use_inactive_name_and_definition(tmp_path: Path) -> None:
+    shutil.copytree(MINI_RF2, tmp_path, dirs_exist_ok=True)
+    _append(tmp_path, "sct2_Concept_*", "1000010 | 20200101 | 0 | 0 | 0")
+    _append(
+        tmp_path,
+        "sct2_Description_*",
+        "1 | 20200101 | 0 | 0 | 1000010 | en | 900000000000003001 | Old name (finding) | 0",
+    )
+    _append(
+        tmp_path,
+        "sct2_TextDefinition_*",
+        "2 | 20200101 | 0 | 0 | 1000010 | en | 900000000000550004 | Old definition. | 0",
+    )
+    full = Snomed.from_release(tmp_path, add_inactive=True)
+    assert full.get_fsn(1000010) == "Old name"
+    assert full.get_semantic_type(1000010) == "finding"
+    assert full.concepts[1000010].definition == "Old definition."
+    assert full.get_top_level_concept(1000010) is None
+
+
 def test_text_definition(snomed: Snomed) -> None:
     assert snomed.concepts[DISORDER_1].definition == "A made-up disorder used in tests."
     assert snomed.concepts[DISORDER_2].definition == ""  # its definition is inactive
@@ -191,7 +245,7 @@ def test_top_concept_list_never_returns_roots(snomed: Snomed) -> None:
     assert snomed.get_top_concept_list(FINDING_SITE, [METADATA_ROOT, ATTRIBUTE]) == [ATTRIBUTE]
 
 
-def test_depth_follows_first_parent(snomed: Snomed) -> None:
+def test_depth(snomed: Snomed) -> None:
     assert snomed.get_depth(ROOT_CONCEPT) == 1
     assert snomed.get_depth(FINDING) == 2
     assert snomed.get_depth(COMBINED) == 4
@@ -273,6 +327,26 @@ def test_concept_outside_the_hierarchy_and_without_tag(tmp_path: Path) -> None:
     assert loaded.path_between_concepts(1000010, DISORDER_1) is None
 
 
+def test_depth_with_routes_of_different_length(tmp_path: Path) -> None:
+    # NESTED also becomes a direct child of FINDING: root > FINDING > NESTED.
+    shutil.copytree(MINI_RF2, tmp_path, dirs_exist_ok=True)
+    _append(
+        tmp_path,
+        "sct2_Relationship_*",
+        f"1 | 20260101 | 1 | 0 | {NESTED} | {FINDING} | 0 | {IS_A_ID} | 0 | 0",
+    )
+    loaded = Snomed.from_release(tmp_path)
+    assert loaded.get_depth(NESTED) == 3
+    assert loaded.get_depth(NESTED, mode="min") == 3
+    assert loaded.get_depth(NESTED, mode="max") == 5
+    assert loaded.get_depth(ROOT_CONCEPT, mode="max") == 1
+
+
+def test_depth_rejects_unknown_mode(snomed: Snomed) -> None:
+    with pytest.raises(ValueError, match="'min' or 'max'"):
+        snomed.get_depth(NESTED, mode="mean")
+
+
 def test_cyclic_hierarchy_does_not_hang(tmp_path: Path) -> None:
     shutil.copytree(MINI_RF2, tmp_path, dirs_exist_ok=True)
     _append(
@@ -291,6 +365,7 @@ def test_cyclic_hierarchy_does_not_hang(tmp_path: Path) -> None:
         loaded = Snomed.from_release(tmp_path)
     assert loaded.get_top_level_concept(1000011) is None
     assert loaded.get_depth(1000011) == -1
+    assert loaded.get_depth(1000011, mode="max") == -1
     assert loaded.get_ancestors(1000011) == [1000012]
     assert loaded.get_descendants(1000011) == [1000012]
     assert not loaded.is_child_of(1000011, ROOT_CONCEPT)

@@ -1,13 +1,12 @@
 """Finding and reading RF2 release files, from a folder or straight from a .zip.
 
-RF2 files are UTF-8, tab-separated, unquoted text files with a header row. They are read with
-the standard ``csv`` module with quoting disabled, so terms that contain quotes, or that look
-like missing values (``NA``, ``null``), are kept exactly as written.
+RF2 files are UTF-8, tab-separated text files with a header row and no quoting or escaping, so
+splitting each line on tabs is enough (and much faster than the ``csv`` module). Terms that
+contain quotes, or that look like missing values (``NA``, ``null``), are kept as written.
 """
 
 from __future__ import annotations
 
-import csv
 import io
 import os
 import re
@@ -15,6 +14,7 @@ import zipfile
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from operator import itemgetter
 from pathlib import Path
 from typing import TextIO
 
@@ -44,34 +44,47 @@ RF2Source = StrPath | ZipMember
 
 @contextmanager
 def _open_text(source: RF2Source) -> Iterator[TextIO]:
+    # Only "\n" ends a row, so any other line-breaking character stays inside its term.
     if isinstance(source, ZipMember):
         with zipfile.ZipFile(source.zip_path) as archive, archive.open(source.name) as raw:
-            yield io.TextIOWrapper(raw, encoding="utf-8-sig", newline="")
+            buffered = io.BufferedReader(raw, buffer_size=1 << 20)
+            yield io.TextIOWrapper(buffered, encoding="utf-8-sig", newline="\n")
     else:
-        with open(source, encoding="utf-8-sig", newline="") as f:
+        with open(source, encoding="utf-8-sig", newline="\n") as f:
             yield f
 
 
-def read_columns(source: RF2Source, columns: Sequence[str]) -> Iterator[tuple[str, ...]]:
+def read_columns(
+    source: RF2Source, columns: Sequence[str], active_only: bool = False
+) -> Iterator[tuple[str, ...]]:
     """Yield the values of ``columns`` (as strings) for every data row of an RF2 file.
+
+    With ``active_only``, rows whose ``active`` column is not ``1`` are skipped. Large releases
+    have millions of inactive rows, so skipping them here is much faster than in the caller.
 
     Raises:
         ValueError: if the file has no header or lacks one of the requested columns.
     """
     with _open_text(source) as f:
-        reader = csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
-        header = next(reader, None)
-        if header is None:
+        header_line = next(f, None)
+        if header_line is None:
             raise ValueError(f"{source} is empty: expected an RF2 file with a header row.")
-        missing = [c for c in columns if c not in header]
+        header = header_line.rstrip("\r\n").split("\t")
+        needed = [*columns, "active"] if active_only else columns
+        missing = [c for c in needed if c not in header]
         if missing:
             raise ValueError(
                 f"{source} is missing the column(s) {missing}. Is it the right RF2 file?"
             )
         indices = [header.index(c) for c in columns]
-        for row in reader:
-            if row:
-                yield tuple(row[i] for i in indices)
+        # itemgetter is the fastest way to pick columns, but returns no tuple for a single one.
+        pick = itemgetter(*indices) if len(indices) > 1 else lambda row: (row[indices[0]],)
+        active = header.index("active") if active_only else None
+        for line in f:
+            row = line.rstrip("\r\n").split("\t")
+            if row == [""] or (active is not None and row[active] != "1"):
+                continue
+            yield pick(row)
 
 
 # File name patterns. ``\w*`` allows national names such as
@@ -189,10 +202,11 @@ def extension_base_version(module_dependency: RF2Source) -> str | None:
     """
     latest: tuple[str, str] | None = None
     core = str(INTERNATIONAL_CORE_MODULE)
-    for active, target_module, source_time, target_time in read_columns(
+    for target_module, source_time, target_time in read_columns(
         module_dependency,
-        ("active", "referencedComponentId", "sourceEffectiveTime", "targetEffectiveTime"),
+        ("referencedComponentId", "sourceEffectiveTime", "targetEffectiveTime"),
+        active_only=True,
     ):
-        if active == "1" and target_module == core and (latest is None or source_time > latest[0]):
+        if target_module == core and (latest is None or source_time > latest[0]):
             latest = (source_time, target_time)
     return latest[1] if latest else None

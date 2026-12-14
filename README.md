@@ -69,6 +69,8 @@ snomed.get_related_concepts(mi)  # [(relationship type ID, destination ID), ...]
 snomed.get_top_level_concept(mi)  # 404684003 (Clinical finding)
 snomed.get_ancestors(mi)  # every concept above it in the is-a hierarchy
 snomed.get_descendants(mi)  # every concept below it
+snomed.get_depth(mi)  # levels from the root, by the shortest route
+snomed.get_depth(mi, mode="max")  # ... by the longest route
 ```
 
 ### Inactive concepts
@@ -80,8 +82,10 @@ snomed.is_active(22298006)  # True
 snomed.is_active(100005)  # False: in the release, but inactive
 ```
 
-To load them too, use `Snomed.from_release(release, add_inactive=True)`. This also loads inactive
-descriptions and relationships. Each concept then has its status in `.active`.
+To load them too, use `Snomed.from_release(release, add_inactive=True)`. Each concept then has its
+status in `.active`. Inactive descriptions and relationships are also loaded, but the hierarchy
+and the names of active concepts stay the same. Inactive concepts are outside the hierarchy: to see
+their old parents, use `get_related_concepts`.
 
 ### National editions
 

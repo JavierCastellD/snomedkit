@@ -28,6 +28,12 @@ Changes are listed relative to the original in-house code this package is based 
   national edition and the International Edition are from different dates) disappeared, together
   with its relationships, leaving its children without that parent. Such concepts are now kept,
   with an empty FSN and semantic type.
+- `get_depth` counts the levels on the shortest route to the root, or on the longest one with
+  `mode="max"`. The original followed only the first parent listed in the file, so the depth of a
+  concept with several parents depended on the order of the rows. Depths can differ from those
+  of the original code.
+- `path_between_concepts` searches from both ends at once, which is much faster on a full release.
+  It returns the same paths.
 - Concepts are `Concept` objects (`.fsn`, `.semantic_type`, `.descriptions`, `.definition`,
   `.relations`, `.parents`, `.children`) instead of dictionaries. `.relations` holds
   `(relationship type ID, destination ID)` pairs; the original stored `[destination, type]`.
@@ -39,6 +45,10 @@ Changes are listed relative to the original in-house code this package is based 
 - pandas is no longer a dependency.
 
 ### Fixed
+- `add_inactive=True` no longer alters active concepts. Retired is-a relationships were mixed into
+  the hierarchy, creating cycles and wrong ancestors, and retired names and definitions could
+  replace current ones. Inactive concepts are now outside the hierarchy; their old relationships
+  are still returned by `get_related_concepts`.
 - Terms containing `"`, or equal to `NA`, `null` and similar, are read verbatim. pandas' defaults
   could merge rows or turn them into missing values.
 - `get_top_level_concept` returns `None` for concepts without parents instead of raising

@@ -7,7 +7,9 @@ import warnings
 from collections import deque
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from typing import Literal
 
+from . import _graph
 from ._rf2 import (
     ReleaseFiles,
     RF2Source,
@@ -43,11 +45,13 @@ class Concept:
         id: SNOMED CT identifier (SCTID).
         fsn: Fully specified name without its semantic tag.
         semantic_type: The semantic tag of the FSN, e.g. ``"disorder"``.
-        descriptions: All active terms of the concept, the FSN (without tag) included.
+        descriptions: The terms of the concept, the FSN (without tag) included. Includes
+            inactive terms if they were loaded.
         definition: Text definition, or ``""`` if there is none.
-        relations: ``(relationship type ID, destination concept ID)`` pairs.
-        parents: Destination IDs of the concept's |Is a| relationships, in file order.
-        children: IDs of the concepts that have an |Is a| relationship to this one.
+        relations: ``(relationship type ID, destination concept ID)`` pairs. Includes inactive
+            relationships if they were loaded.
+        parents: Destination IDs of the concept's active |Is a| relationships, in file order.
+        children: IDs of the concepts that have an active |Is a| relationship to this one.
         active: Whether the concept is active. Inactive concepts are only loaded with
             ``add_inactive=True``.
     """
@@ -108,39 +112,46 @@ class Snomed:
             desc_path: Descriptions file, from the International Edition or a national edition.
             def_path: Text definitions file (optional), from the International Edition or a
                 national edition.
-            add_inactive: Also load inactive concepts, descriptions and relationships.
+            add_inactive: Also load inactive concepts, descriptions and relationships. The
+                hierarchy, names and definitions of active concepts are the same either way.
+                Inactive concepts are outside the hierarchy; their old parents are in
+                ``relations``.
         """
-        concepts: dict[int, Concept] = {}
+        active_only = not add_inactive
+
+        # While loading, concepts are looked up by their ID exactly as written in the files.
+        # That avoids converting millions of IDs to numbers.
+        by_id: dict[str, Concept] = {}
         # Kept even when inactive concepts are not loaded, so is_active() can tell them apart
         # from unknown IDs.
         self._inactive_ids: set[int] = set()
         for raw_id, active in read_columns(con_path, ("id", "active")):
-            sct_id = int(raw_id)
             is_active = active == "1"
             if not is_active:
-                self._inactive_ids.add(sct_id)
+                self._inactive_ids.add(int(raw_id))
             if add_inactive or is_active:
-                concepts[sct_id] = Concept(sct_id, active=is_active)
+                by_id[raw_id] = Concept(int(raw_id), active=is_active)
 
-        for raw_id, active, type_id, term in read_columns(
-            desc_path, ("conceptId", "active", "typeId", "term")
+        fsn_type = str(FULLY_SPECIFIED_NAME_ID)
+        for raw_id, active, raw_type, term in read_columns(
+            desc_path, ("conceptId", "active", "typeId", "term"), active_only
         ):
-            concept = concepts.get(int(raw_id))
-            if concept is None or not (add_inactive or active == "1"):
+            concept = by_id.get(raw_id)
+            if concept is None:
                 continue
 
-            if int(type_id) == FULLY_SPECIFIED_NAME_ID:
+            if raw_type == fsn_type:
                 match = _FSN_RE.match(term)
+                semantic_type = ""
                 if match is not None:
-                    concept.fsn = match.group(1).strip()
-                    concept.semantic_type = match.group(2).strip()
-                else:
-                    concept.fsn = term
-                term = concept.fsn
+                    term, semantic_type = match.group(1).strip(), match.group(2).strip()
+                # Only an inactive concept can be named by an inactive FSN, if it has no other.
+                if active == "1" or not (concept.active or concept.fsn):
+                    concept.fsn, concept.semantic_type = term, semantic_type
             if term not in concept.descriptions:
                 concept.descriptions.append(term)
 
-        without_terms = sum(1 for c in concepts.values() if not c.descriptions)
+        without_terms = sum(1 for c in by_id.values() if not c.descriptions)
         if without_terms:
             warnings.warn(
                 f"{without_terms} concepts have no description in {desc_path}. They are kept, "
@@ -151,20 +162,32 @@ class Snomed:
             )
 
         if def_path is not None:
-            for active, raw_id, term in read_columns(def_path, ("active", "conceptId", "term")):
-                sct_id = int(raw_id)
-                if (add_inactive or active == "1") and sct_id in concepts:
-                    concepts[sct_id].definition = term
+            for raw_id, active, term in read_columns(
+                def_path, ("conceptId", "active", "term"), active_only
+            ):
+                concept = by_id.get(raw_id)
+                if concept is None:
+                    continue
+                if active == "1" or not (concept.active or concept.definition):
+                    concept.definition = term
 
-        for active, raw_source, raw_dest, raw_type in read_columns(
-            rel_path, ("active", "sourceId", "destinationId", "typeId")
+        type_ids: dict[str, int] = {}  # there are only ~100 relationship types
+        for raw_source, active, raw_dest, raw_type in read_columns(
+            rel_path, ("sourceId", "active", "destinationId", "typeId"), active_only
         ):
-            source_id, dest_id, type_id_int = int(raw_source), int(raw_dest), int(raw_type)
-            if (add_inactive or active == "1") and source_id in concepts and dest_id in concepts:
-                concepts[source_id].relations.append((type_id_int, dest_id))
-                if type_id_int == IS_A_ID:
-                    concepts[source_id].parents.append(dest_id)
-                    concepts[dest_id].children.append(source_id)
+            source, dest = by_id.get(raw_source), by_id.get(raw_dest)
+            if source is None or dest is None:
+                continue
+            type_id = type_ids.get(raw_type)
+            if type_id is None:
+                type_id = type_ids[raw_type] = int(raw_type)
+            source.relations.append((type_id, dest.id))
+            # Retired is-a relationships contradict the current hierarchy and create cycles.
+            if type_id == IS_A_ID and active == "1":
+                source.parents.append(dest.id)
+                dest.children.append(source.id)
+
+        concepts = {concept.id: concept for concept in by_id.values()}
 
         # Move the metadata hierarchy to its own dictionary.
         self.metadata: dict[int, Concept] = {}
@@ -310,7 +333,7 @@ class Snomed:
         if self.get_concept(sct_id) is None:
             _warn_not_found(sct_id)
             return []
-        found = self._closure(sct_id, "parents")
+        found = _graph.reachable(sct_id, self._parents)
         if not include_self:
             found.discard(sct_id)
         return sorted(found)
@@ -320,7 +343,7 @@ class Snomed:
         if self.get_concept(sct_id) is None:
             _warn_not_found(sct_id)
             return []
-        found = self._closure(sct_id, "children")
+        found = _graph.reachable(sct_id, self._children)
         if not include_self:
             found.discard(sct_id)
         return sorted(found)
@@ -362,24 +385,29 @@ class Snomed:
             _warn_not_found(sct_id)
             return []
         targets = top_list if isinstance(top_list, (set, frozenset)) else set(top_list)
-        ancestors = self._closure(sct_id, "parents", stop=(ROOT_CONCEPT, METADATA_ROOT))
+        ancestors = _graph.reachable(sct_id, self._parents, stop=(ROOT_CONCEPT, METADATA_ROOT))
         return sorted(a for a in ancestors if a in targets)
 
-    def get_depth(self, sct_id: int) -> int:
+    def get_depth(self, sct_id: int, mode: Literal["min", "max"] = "min") -> int:
         """Return how deep a concept is in the is-a hierarchy; the root has depth 1.
 
-        Follows the first parent of each concept (in file order). Returns -1 if the concept
-        is not found or has no parents.
+        A concept with several parents can have several routes to the root.
+
+        Parameters:
+            sct_id: ID of the concept.
+            mode: ``"min"`` (default) counts the concepts on the shortest route to the root,
+                ``"max"`` those on the longest one.
+
+        Returns -1 if the concept is not found or has no route to the root. ``"max"`` also
+        returns -1 if there is a cycle above the concept, which a valid release never has.
         """
-        current = sct_id
-        for steps in range(len(self.concepts) + len(self.metadata) + 1):
-            if current == ROOT_CONCEPT:
-                return steps + 1
-            concept = self.get_concept(current)
-            if concept is None or not concept.parents:
-                return steps - 1
-            current = concept.parents[0]
-        return -1  # cycle in the is-a relationships
+        if mode not in ("min", "max"):
+            raise ValueError(f"mode must be 'min' or 'max', not {mode!r}")
+        if self.get_concept(sct_id) is None:
+            return -1
+        measure = _graph.shortest_distance if mode == "min" else _graph.longest_distance
+        steps = measure(sct_id, ROOT_CONCEPT, self._parents)
+        return -1 if steps is None else steps + 1
 
     def is_leaf_concept(self, sct_id: int) -> bool:
         """Return whether the concept has no children. ``False`` if it is not found."""
@@ -425,40 +453,18 @@ class Snomed:
                     stacklevel=2,
                 )
                 return None
-        if sct_id_A == sct_id_B:
-            return [sct_id_A]
+        concepts = self.concepts
 
-        visited = {sct_id_A}
-        to_visit = deque([(sct_id_A, [sct_id_A])])
-        while to_visit:
-            current, path = to_visit.popleft()
-            concept = self.concepts[current]
-            for neighbour in concept.children + concept.parents:
-                if neighbour not in self.concepts:
-                    continue
-                if neighbour == sct_id_B:
-                    return [*path, neighbour]
-                if neighbour not in visited:
-                    visited.add(neighbour)
-                    to_visit.append((neighbour, [*path, neighbour]))
-        return None
+        def neighbours(sct_id: int) -> list[int]:
+            concept = concepts[sct_id]
+            return [n for n in concept.children + concept.parents if n in concepts]
+
+        return _graph.shortest_path(sct_id_A, sct_id_B, neighbours)
 
     # ---------------------------------------------------------------- internals
 
-    def _closure(self, sct_id: int, direction: str, stop: Iterable[int] = ()) -> set[int]:
-        """IDs reachable from ``sct_id`` (itself included) via ``parents`` or ``children``.
+    def _parents(self, sct_id: int) -> list[int]:
+        return (self.concepts.get(sct_id) or self.metadata[sct_id]).parents
 
-        Concepts in ``stop`` are neither included nor expanded.
-        """
-        stop_set = set(stop)
-        found = {sct_id}
-        to_visit = deque([sct_id])
-        while to_visit:
-            concept = self.get_concept(to_visit.popleft())
-            if concept is None:
-                continue
-            for next_id in getattr(concept, direction):
-                if next_id not in found and next_id not in stop_set:
-                    found.add(next_id)
-                    to_visit.append(next_id)
-        return found
+    def _children(self, sct_id: int) -> list[int]:
+        return (self.concepts.get(sct_id) or self.metadata[sct_id]).children

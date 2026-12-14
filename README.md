@@ -19,7 +19,8 @@ text definitions and the MRCM attribute-range refset) and lets you:
 pip install snomedkit
 ```
 
-Embedding search works with NumPy alone. For faster search, install the optional FAISS backend:
+Embedding search works with NumPy alone. To search for many terms at once faster, install the
+optional FAISS backend:
 
 ```bash
 pip install "snomedkit[faiss]"
@@ -132,6 +133,89 @@ rules.is_in_valid_range(mi, finding_site, mi)  # False: not a body structure
 Some rules differ between the concepts of a release and the expressions you build yourself. All
 rules are used by default; choose one set with `content="precoordinated"` or
 `content="postcoordinated"`.
+
+### Similarity search and postcoordination
+
+`snomedkit` does not include an embedding model: you connect your own by writing a small class. For
+example, with [Sentence Transformers](https://www.sbert.net/) (`pip install sentence-transformers`):
+
+```python
+from sentence_transformers import SentenceTransformer
+
+from snomedkit.embeddings import EmbeddingModel, SnomedEmbedder
+
+
+class MyModel(EmbeddingModel):
+    def load_model(self, model_path):
+        return SentenceTransformer(model_path)
+
+    def get_embedding(self, word):
+        return self.model.encode(word)
+
+    def get_embeddings(self, words_list):  # optional, but much faster for a whole release
+        return self.model.encode(words_list)
+
+
+model = MyModel("all-MiniLM-L6-v2")
+embedder = SnomedEmbedder(snomed, model, rules_filter=rules)
+
+embedder.get_most_similar_concept("heart attack", n=3)  # [(ID, similarity, name), ...]
+embedder.get_most_similar_concepts(["heart attack", "asthma"], n=3)  # one list per term
+embedder.identify_semantic_type("heart attack")  # most likely first
+embedder.get_postcoordinated_expression("bacterial pneumonia of right lung")
+```
+
+To search for many terms, use `get_most_similar_concepts`: it is much faster than one call per term,
+above all with FAISS.
+
+Creating a `SnomedEmbedder` computes the embeddings of all active concepts, which can take long with
+a large model. Save them to reuse them later:
+
+```python
+from snomedkit.embeddings import load_embeddings, save_embeddings
+
+save_embeddings(embedder.embedding_dictionary, "embeddings.npz")
+
+embeddings = load_embeddings("embeddings.npz")
+embedder = SnomedEmbedder(snomed, model, embedding_dictionary=embeddings, rules_filter=rules)
+```
+
+#### One embedding per description
+
+By default, the embedding of a concept is the average of its descriptions. To compare a term with
+each description separately, use `dictionary_descriptions=True`:
+
+```python
+embedder = SnomedEmbedder(snomed, model, dictionary_descriptions=True)
+
+# Each concept once, with the description that matched best
+embedder.get_most_similar_concept("heart attack", n=10)
+
+# Each description is a result, so a concept can appear several times
+embedder.get_most_similar_concept("heart attack", n=10, unique=False)
+```
+
+The keys of `embedding_dictionary` are then the concept ID and the position of the description, such
+as `"22298006_0"`.
+
+#### Rules for postcoordination
+
+With `rules_filter`, postcoordination prefers values that the
+concept model allows. `SnomedRulesFilter.from_release(snomed, release, content="postcoordinated")`
+loads the rules meant for it.
+
+#### Choosing the search index
+
+| `index` | Results | Best for |
+|---|---|---|
+| `"numpy"` | exact | no extra installation |
+| `"faiss"` | exact | searching for many terms at once |
+| `"faiss:HNSW32"` | approximate | very fast searches for a few similar concepts |
+
+The default, `"auto"`, uses FAISS if it is installed and NumPy otherwise. For one term at a time,
+`"numpy"` and `"faiss"` have similar speed. Approximate indexes miss
+some results, and many when asked for a long list, so avoid them for postcoordination.
+`benchmarks/search.py` compares the speed on your computer.
 
 ### Loading specific files
 

@@ -20,6 +20,12 @@ Changes are listed relative to the original in-house code this package is based 
   `Snomed.get_concept()`.
 - `SnomedRulesFilter.from_release(snomed, release)` finds the rules file in the release, and
   `content` chooses between the rules for precoordinated and postcoordinated content.
+- Embedding search with NumPy, so FAISS is optional (`pip install "snomedkit[faiss]"`). Choose with
+  `SnomedEmbedder(index=...)`, which also accepts other FAISS indexes, such as `"faiss:HNSW32"`.
+- `EmbeddingModel.get_embeddings()` embeds many texts at once. `SnomedEmbedder` uses it to compute
+  the embeddings of a release in batches.
+- `SnomedEmbedder.get_most_similar_concepts()` and `get_most_similar_concepts_embeddings()` search for
+  many terms at once, which is much faster than one by one, above all with FAISS.
 - `Snomed.is_active()` and `Concept.active` tell whether a concept is active. `is_active()` also
   recognises inactive concepts when they were not loaded (`add_inactive=False`).
 - `ConceptNotFoundWarning`, issued when an ID is not in the release, so it can be filtered.
@@ -39,6 +45,14 @@ Changes are listed relative to the original in-house code this package is based 
 - `SnomedRulesFilter` keeps its rules in `.rules` instead of the `dom_range_rel`, `dom_rel_range`,
   `possible_domains` and `possible_ranges` attributes. Its methods return sorted lists, and no
   longer warn when a concept simply has no rules.
+- `SnomedEmbedder`: `id2name` is optional (by default, the names in the release), and the fixed limit
+  of 1000 similar concepts is now the `search_k` parameter.
+- `SnomedEmbedder.get_most_similar_concept` returns each concept once. With one embedding per
+  description, the original could repeat a concept; use `unique=False` for that. Types that are not available still give a warning
+  and search all concepts.
+- `identify_target_concept` returns an empty list, instead of `None`, when the reference concept does
+  not have the relationship. `get_postcoordinated_expression` leaves that relationship out.
+- `FaissWrapper` is now `FaissIndex`.
 - Concepts are `Concept` objects (`.fsn`, `.semantic_type`, `.descriptions`, `.definition`,
   `.relations`, `.parents`, `.children`) instead of dictionaries. `.relations` holds
   `(relationship type ID, destination ID)` pairs; the original stored `[destination, type]`.
@@ -50,6 +64,10 @@ Changes are listed relative to the original in-house code this package is based 
 - pandas is no longer a dependency.
 
 ### Fixed
+- `SnomedEmbedder`: `identify_reference_concept`, `identify_target_concept` and therefore
+  `get_postcoordinated_expression` did not work, and similarity searches returned a single,
+  malformed result unless there was one embedding per description.
+- Asking an index for more results than it has no longer repeats its last entry.
 - `SnomedRulesFilter` ignores withdrawn (inactive) rules, and distinguishes rules that accept a
   concept and its descendants, only its descendants, or only the concept itself. The original
   treated all of them as the first kind.

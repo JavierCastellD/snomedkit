@@ -14,12 +14,10 @@ from ..constants import IS_A_ID
 from ..rules import SnomedRulesFilter
 from ..snomed import Snomed
 from .base import EmbeddingModel
+from .dictionary import create_embedding_dictionary
 from .index import VectorIndex, build_index
 
 T = TypeVar("T", bound=Hashable)
-
-# Texts given at once to EmbeddingModel.get_embeddings.
-_BATCH_SIZE = 1024
 
 
 def _by_frequency(values: Iterable[T]) -> list[T]:
@@ -33,9 +31,8 @@ class SnomedEmbedder:
     Attributes:
         snomed: The SNOMED CT release.
         embedding_model: The model that turns texts into embeddings.
-        embedding_dictionary: Maps concept IDs to embeddings or, with
-            ``dictionary_descriptions``, keys such as ``"22298006_0"`` (concept and position of
-            the description).
+        embedding_dictionary: Maps keys such as ``"22298006_0"`` (concept and position of the
+            description) to embeddings or, without ``dictionary_descriptions``, concept IDs.
         rules_filter: The concept model rules, or ``None``.
         dictionary_descriptions: Whether there is one embedding per description.
         types: The types available to filter searches.
@@ -50,7 +47,7 @@ class SnomedEmbedder:
         embedding_dictionary: Mapping[Any, ArrayLike] | None = None,
         embedding_types_dictionary: Mapping[str, Mapping[Any, ArrayLike]] | None = None,
         rules_filter: SnomedRulesFilter | None = None,
-        dictionary_descriptions: bool = False,
+        dictionary_descriptions: bool = True,
         index: str = "auto",
         search_k: int = 1000,
     ) -> None:
@@ -64,14 +61,16 @@ class SnomedEmbedder:
             snomed: The SNOMED CT release.
             embedding_model: The model that turns texts into embeddings.
             id2name: Names to show in the results, with the same keys as the embeddings. By
-                default, the FSN or, with ``dictionary_descriptions``, the description.
-            embedding_dictionary: Embeddings already computed, by concept ID.
-            embedding_types_dictionary: Embeddings grouped by type, as ``{type: {ID: embedding}}``,
+                default, the description or, with one embedding per concept, the FSN.
+            embedding_dictionary: Embeddings already computed with the same model. The keys can
+                be concept IDs or, for one embedding per description, such as ``"22298006_0"``.
+                See :func:`~snomedkit.embeddings.create_embedding_dictionary`.
+            embedding_types_dictionary: Embeddings grouped by type, as ``{type: {key: embedding}}``,
                 to allow searches within a type. The types can be any grouping you choose.
             rules_filter: If given, postcoordination only uses values that the rules allow.
-            dictionary_descriptions: Use one embedding per description instead of the average
-                of all the descriptions of a concept. Embeddings given must then have keys such
-                as ``"22298006_0"``.
+            dictionary_descriptions: Compute one embedding per description (default) or, if
+                false, one per concept: the average of all its descriptions. Ignored if
+                embeddings are given, because their keys tell which kind they are.
             index: The search backend: ``"auto"``, ``"numpy"``, ``"faiss"`` or
                 ``"faiss:<description>"``. See :func:`~snomedkit.embeddings.build_index`.
                 Approximate FAISS indexes are not recommended for postcoordination.
@@ -81,8 +80,13 @@ class SnomedEmbedder:
         self.snomed = snomed
         self.embedding_model = embedding_model
         self.rules_filter = rules_filter
-        self.dictionary_descriptions = dictionary_descriptions
         self.search_k = search_k
+
+        given = [embedding_dictionary or {}, *(embedding_types_dictionary or {}).values()]
+        first_key = next((key for dictionary in given for key in dictionary), None)
+        if first_key is not None:
+            dictionary_descriptions = "_" in str(first_key)
+        self.dictionary_descriptions = dictionary_descriptions
         self._names = self._with_normal_keys(id2name or {})
 
         by_type = {
@@ -96,7 +100,9 @@ class SnomedEmbedder:
                 key: embedding for group in by_type.values() for key, embedding in group.items()
             }
         else:
-            self.embedding_dictionary = self._compute_embeddings()
+            self.embedding_dictionary = create_embedding_dictionary(
+                snomed, embedding_model, dictionary_descriptions=dictionary_descriptions
+            )
 
         self.types = list(by_type)
         self._index = build_index(self.embedding_dictionary, index)
@@ -423,28 +429,3 @@ class SnomedEmbedder:
             if position < len(concept.descriptions):
                 return concept.descriptions[position]
         return concept.fsn
-
-    def _compute_embeddings(self) -> dict[Any, NDArray[np.float32]]:
-        """Embed the descriptions of the active concepts, in batches."""
-        concepts = [c for c in self.snomed.concepts.values() if c.active and c.descriptions]
-        result: dict[Any, NDArray[np.float32]] = {}
-        batch: list[Any] = []
-        texts: list[str] = []
-        for i, concept in enumerate(concepts):
-            batch.append(concept)
-            texts += concept.descriptions
-            if len(texts) < _BATCH_SIZE and i < len(concepts) - 1:
-                continue
-            vectors = np.asarray(self.embedding_model.get_embeddings(texts), dtype=np.float32)
-            start = 0
-            for done in batch:
-                end = start + len(done.descriptions)
-                if self.dictionary_descriptions:
-                    for position in range(start, end):
-                        # Copied so that the whole batch is not kept in memory.
-                        result[f"{done.id}_{position - start}"] = vectors[position].copy()
-                else:
-                    result[done.id] = vectors[start:end].mean(axis=0)
-                start = end
-            batch, texts = [], []
-        return result

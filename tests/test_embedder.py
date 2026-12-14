@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from snomedkit import Snomed, SnomedRulesFilter
+from snomedkit import ConceptNotFoundWarning, Snomed, SnomedRulesFilter
 from snomedkit.constants import IS_A_ID
-from snomedkit.embeddings import EmbeddingModel, SnomedEmbedder
+from snomedkit.embeddings import EmbeddingModel, SnomedEmbedder, create_embedding_dictionary
 
 from .conftest import MINI_RF2
 
@@ -65,12 +65,14 @@ def rules(snomed: Snomed) -> SnomedRulesFilter:
 
 @pytest.fixture(scope="module")
 def embedder(snomed: Snomed, rules: SnomedRulesFilter) -> SnomedEmbedder:
-    return SnomedEmbedder(snomed, WordCountModel(), rules_filter=rules, index="numpy")
+    return SnomedEmbedder(
+        snomed, WordCountModel(), rules_filter=rules, dictionary_descriptions=False, index="numpy"
+    )
 
 
 @pytest.fixture(scope="module")
 def by_description(snomed: Snomed) -> SnomedEmbedder:
-    return SnomedEmbedder(snomed, WordCountModel(), dictionary_descriptions=True, index="numpy")
+    return SnomedEmbedder(snomed, WordCountModel(), index="numpy")
 
 
 # ------------------------------------------------------------------ embeddings
@@ -89,9 +91,9 @@ def test_embeddings_are_the_average_of_the_descriptions(
 def test_batches_do_not_change_the_result(
     snomed: Snomed, embedder: SnomedEmbedder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("snomedkit.embeddings.embedder._BATCH_SIZE", 3)
+    monkeypatch.setattr("snomedkit.embeddings.dictionary._BATCH_SIZE", 3)
     model = WordCountModel()
-    batched = SnomedEmbedder(snomed, model, index="numpy")
+    batched = SnomedEmbedder(snomed, model, dictionary_descriptions=False, index="numpy")
     assert len(model.batches) > 1
     assert list(batched.embedding_dictionary) == list(embedder.embedding_dictionary)
     for sct_id, embedding in embedder.embedding_dictionary.items():
@@ -109,10 +111,38 @@ def test_inactive_concepts_and_concepts_without_terms_are_left_out(tmp_path: Pat
         f.write("1000010\t20260101\t1\t0\t0\n")
     with pytest.warns(UserWarning, match="1 concepts have no description"):
         full = Snomed.from_release(tmp_path, add_inactive=True)
-    embeddings = SnomedEmbedder(full, WordCountModel(), index="numpy").embedding_dictionary
+    embeddings = create_embedding_dictionary(full, WordCountModel(), dictionary_descriptions=False)
     assert DISORDER_1 in embeddings
     assert 1000009 in full.concepts and 1000009 not in embeddings  # inactive
     assert 1000010 in full.concepts and 1000010 not in embeddings  # no terms
+
+
+def test_dictionary_of_some_concepts(snomed: Snomed, embedder: SnomedEmbedder) -> None:
+    concepts = snomed.get_children_of(BODY) + snomed.get_children_of(STRUCTURE)  # overlapping
+    model = WordCountModel()
+    some = create_embedding_dictionary(snomed, model, concepts, dictionary_descriptions=False)
+    assert sorted(some) == sorted([BODY, STRUCTURE, SUBSTRUCTURE])
+    for sct_id, embedding in some.items():
+        np.testing.assert_array_equal(embedding, embedder.embedding_dictionary[sct_id])
+
+    per_description = create_embedding_dictionary(snomed, model, [DISORDER_1])
+    for i, description in enumerate(snomed.get_descriptions(DISORDER_1)):
+        np.testing.assert_allclose(
+            per_description[f"{DISORDER_1}_{i}"], model.get_embedding(description), rtol=1e-6
+        )
+    assert len(per_description) == len(snomed.get_descriptions(DISORDER_1))
+
+
+def test_dictionary_can_include_metadata(snomed: Snomed) -> None:
+    found = create_embedding_dictionary(snomed, WordCountModel(), [FINDING_SITE])
+    assert list(found) == [f"{FINDING_SITE}_0"]
+
+
+def test_dictionary_warns_about_unknown_concepts(snomed: Snomed) -> None:
+    with pytest.warns(ConceptNotFoundWarning, match=str(UNKNOWN)):
+        found = create_embedding_dictionary(snomed, WordCountModel(), [UNKNOWN, BODY])
+    assert {key.split("_")[0] for key in found} == {str(BODY)}
+    assert create_embedding_dictionary(snomed, WordCountModel(), []) == {}
 
 
 # ---------------------------------------------------------------------- search
@@ -186,6 +216,29 @@ def test_given_names_and_text_ids(snomed: Snomed) -> None:
         (DISORDER_1, "My name"),
         (DISORDER_2, "Second test disorder"),
     ]
+
+
+@pytest.mark.parametrize("name", ["embedder", "by_description"])
+@pytest.mark.parametrize("as_types", [True, False])
+def test_kind_of_given_embeddings_is_detected(
+    snomed: Snomed, name: str, as_types: bool, request: pytest.FixtureRequest
+) -> None:
+    original = request.getfixturevalue(name)
+    given = {str(key): value for key, value in original.embedding_dictionary.items()}
+    given = (
+        {"embedding_types_dictionary": {"all": given}}
+        if as_types
+        else {"embedding_dictionary": given}
+    )
+    for option in (True, False):  # ignored
+        embedder = SnomedEmbedder(
+            snomed, WordCountModel(), dictionary_descriptions=option, index="numpy", **given
+        )
+        assert embedder.dictionary_descriptions == original.dictionary_descriptions
+        assert list(embedder.embedding_dictionary) == list(original.embedding_dictionary)
+        for term in ("disorder one", "substructure"):
+            found = embedder.get_most_similar_concept(term, n=3)
+            assert found == original.get_most_similar_concept(term, n=3)
 
 
 def test_search_within_a_type(snomed: Snomed, embedder: SnomedEmbedder) -> None:

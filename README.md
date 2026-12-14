@@ -10,6 +10,7 @@ text definitions and the MRCM attribute-range refset) and lets you:
 - look up concepts: fully specified name, descriptions, semantic type, relationships;
 - navigate the is-a hierarchy: top-level concept, ancestors and descendants, depth, shortest path;
 - check domain and range constraints from the SNOMED CT concept model (MRCM);
+- create walks on the SNOMED CT graph, and text corpora from them to train embedding models;
 - search concepts by embedding similarity and generate postcoordinated expressions with analogies
   ([Castell-Díaz et al., 2023](https://doi.org/10.1016/j.jbi.2023.104297)).
 
@@ -180,29 +181,44 @@ embeddings = load_embeddings("embeddings.npz")
 embedder = SnomedEmbedder(snomed, model, embedding_dictionary=embeddings, rules_filter=rules)
 ```
 
-#### One embedding per description
+#### Embeddings of some concepts
 
-By default, the embedding of a concept is the average of its descriptions. To compare a term with
-each description separately, use `dictionary_descriptions=True`:
+Use `create_embedding_dictionary` to choose the concepts, for example those of two hierarchies:
 
 ```python
-embedder = SnomedEmbedder(snomed, model, dictionary_descriptions=True)
+from snomedkit.embeddings import create_embedding_dictionary
 
-# Each concept once, with the description that matched best
-embedder.get_most_similar_concept("heart attack", n=10)
-
-# Each description is a result, so a concept can appear several times
-embedder.get_most_similar_concept("heart attack", n=10, unique=False)
+concepts = snomed.get_children_of(404684003)  # Clinical finding and everything below it
+concepts += snomed.get_children_of(71388002)  # Procedure
+embeddings = create_embedding_dictionary(snomed, model, concepts)
+embedder = SnomedEmbedder(snomed, model, embedding_dictionary=embeddings)
 ```
 
-The keys of `embedding_dictionary` are then the concept ID and the position of the description, such
-as `"22298006_0"`.
+Searches then return only these concepts.
+
+#### One embedding per description or per concept
+
+Each description of a concept has its own embedding, so a term is compared with every synonym. By
+default, a search returns each concept once, with the description that matched best. To get every
+description that matches, use `unique=False`:
+
+```python
+embedder.get_most_similar_concept("heart attack", n=10)  # 10 different concepts
+embedder.get_most_similar_concept("heart attack", n=10, unique=False)  # concepts can repeat
+```
+
+The keys of `embedding_dictionary` are the concept ID and the position of the description, such as
+`"22298006_0"`.
+
+To have a single embedding per concept, the average of its descriptions, use
+`dictionary_descriptions=False` in `SnomedEmbedder` or `create_embedding_dictionary`. The keys are then
+the concept IDs. `SnomedEmbedder` accepts saved embeddings of both kinds.
 
 #### Rules for postcoordination
 
-With `rules_filter`, postcoordination prefers values that the
-concept model allows. `SnomedRulesFilter.from_release(snomed, release, content="postcoordinated")`
-loads the rules meant for it.
+With `rules_filter`, postcoordination prefers values that the concept model allows.
+`SnomedRulesFilter.from_release(snomed, release, content="postcoordinated")` loads the rules meant
+for it.
 
 #### Choosing the search index
 
@@ -213,9 +229,32 @@ loads the rules meant for it.
 | `"faiss:HNSW32"` | approximate | very fast searches for a few similar concepts |
 
 The default, `"auto"`, uses FAISS if it is installed and NumPy otherwise. For one term at a time,
-`"numpy"` and `"faiss"` have similar speed. Approximate indexes miss
-some results, and many when asked for a long list, so avoid them for postcoordination.
+`"numpy"` and `"faiss"` have similar speed. Approximate indexes miss some results, and many when asked
+for a long list, so avoid them for postcoordination.
 `benchmarks/search.py` compares the speed on your computer.
+
+### Walks on the graph
+
+A walk starts at a concept and follows its relationships:
+
+```python
+from snomedkit.walks import create_walk_corpus, sct_concept_walk, snomed_walks
+
+sct_concept_walk(snomed, mi, depth=2)  # [(concept, relationship type, concept, ...), ...]
+
+for walk in snomed_walks(snomed, depth=1):  # the walks of every concept
+    ...
+```
+
+`create_walk_corpus` writes the walks as sentences, to train models such as FastText:
+
+```python
+create_walk_corpus(snomed, "corpus.txt", uri_depth=2, word_depth=1, seed=0)
+```
+
+It writes sentences with concept IDs, with descriptions, and with both. The corpus grows quickly with
+`word_depth`, because every combination of descriptions is a sentence. Use `concepts` to limit the
+walks to some concepts.
 
 ### Loading specific files
 

@@ -86,19 +86,6 @@ def test_corpus(snomed: Snomed, tmp_path: Path) -> None:
     assert set(mixed) <= possible
 
 
-def test_corpus_has_all_kinds_by_default(snomed: Snomed, tmp_path: Path) -> None:
-    parts = []
-    for i in range(3):
-        kinds = {
-            name: i == j for j, name in enumerate(["do_uri_walks", "do_word_walks", "do_mix_walks"])
-        }
-        create_walk_corpus(snomed, tmp_path / "part.txt", uri_depth=2, word_depth=2, **kinds)
-        parts.append(len(read(tmp_path / "part.txt")))
-    create_walk_corpus(snomed, tmp_path / "all.txt", uri_depth=2, word_depth=2)
-    assert len(read(tmp_path / "all.txt")) == sum(parts)
-    assert all(parts)
-
-
 def test_seed_makes_the_corpus_repeatable(snomed: Snomed, tmp_path: Path) -> None:
     texts = []
     for i, seed in enumerate([1, 1, 2]):

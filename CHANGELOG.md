@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 Changes are listed relative to the original in-house code this package is based on.
 
 ### Added
+- [Documentation](https://javiercastelld.github.io/snomedkit/) with guides and a reference of every class
+  and function.
 - `Snomed.from_release(release, extension=None, language=None)` finds the Snapshot files itself,
   reading straight from the release `.zip` or an unzipped folder. `extension` takes a national
   edition (such as the Spanish edition) for descriptions and text definitions; `language` picks

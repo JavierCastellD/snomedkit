@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-message: "If you use snomedkit in your research, please cite the article below."
+message: "If you use the postcoordination of snomedkit in your research, please consider citing the article in the references."
 title: snomedkit
 type: software
 authors:
@@ -14,23 +14,23 @@ keywords:
   - terminology
   - embeddings
   - postcoordination
-preferred-citation:
-  type: article
-  title: "Supporting SNOMED CT postcoordination with knowledge graph embeddings"
-  authors:
-    - given-names: Javier
-      family-names: Castell-Díaz
-      orcid: "https://orcid.org/0000-0001-6923-2174"
-    - given-names: Jose Antonio
-      family-names: Miñarro-Giménez
-      orcid: "https://orcid.org/0000-0001-7221-9843"
-    - given-names: Catalina
-      family-names: Martínez-Costa
-      orcid: "https://orcid.org/0000-0003-1857-1744"
-  journal: "Journal of Biomedical Informatics"
-  volume: 139
-  start: 104297
-  year: 2023
-  month: 3
-  issn: "1532-0464"
-  doi: "10.1016/j.jbi.2023.104297"
+references:
+  - type: article
+    title: "Supporting SNOMED CT postcoordination with knowledge graph embeddings"
+    authors:
+      - given-names: Javier
+        family-names: Castell-Díaz
+        orcid: "https://orcid.org/0000-0001-6923-2174"
+      - given-names: Jose Antonio
+        family-names: Miñarro-Giménez
+        orcid: "https://orcid.org/0000-0001-7221-9843"
+      - given-names: Catalina
+        family-names: Martínez-Costa
+        orcid: "https://orcid.org/0000-0003-1857-1744"
+    journal: "Journal of Biomedical Informatics"
+    volume: 139
+    start: 104297
+    year: 2023
+    month: 3
+    issn: "1532-0464"
+    doi: "10.1016/j.jbi.2023.104297"

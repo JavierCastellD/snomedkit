@@ -28,7 +28,7 @@ def save_embeddings(embedding_dictionary: Mapping[Any, ArrayLike], filename: Str
 
 
 def load_embeddings(filename: StrPath) -> dict[Any, NDArray[np.float32]]:
-    """Load a dictionary of embeddings saved with :func:`save_embeddings`."""
+    """Load a dictionary of embeddings saved with ``save_embeddings``."""
     with np.load(filename, allow_pickle=False) as data:
         return dict(zip(data["ids"].tolist(), data["vectors"], strict=True))
 
@@ -36,8 +36,8 @@ def load_embeddings(filename: StrPath) -> dict[Any, NDArray[np.float32]]:
 class EmbeddingModel(ABC):
     """Base class for embedding models, such as BERT or FastText.
 
-    To use a model, write a subclass with :meth:`get_embedding`. If the model can embed many
-    texts at once, override :meth:`get_embeddings` too, which makes building the embeddings of
+    To use a model, write a subclass with ``get_embedding``. If the model can embed many
+    texts at once, override ``get_embeddings`` too, which makes building the embeddings of
     a whole release much faster. The other methods are optional.
 
     Attributes:
@@ -48,8 +48,8 @@ class EmbeddingModel(ABC):
         """Load the model from ``model_path``, or train it with ``corpora``, if given.
 
         Parameters:
-            model_path: Passed to :meth:`load_model`.
-            corpora: Paths of the corpora, passed to :meth:`train_model`. Ignored, with a
+            model_path: Passed to ``load_model``.
+            corpora: Paths of the corpora, passed to ``train_model``. Ignored, with a
                 warning, if ``model_path`` is also given.
         """
         self.model: Any = None

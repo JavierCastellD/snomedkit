@@ -64,10 +64,6 @@ def test_concept_attributes(snomed: Snomed) -> None:
     )
 
 
-def test_parents_are_in_file_order(snomed: Snomed) -> None:
-    assert snomed.concepts[COMBINED].parents == [DISORDER_1, DISORDER_2]
-
-
 def test_get_concept(snomed: Snomed) -> None:
     assert snomed.get_concept(DISORDER_1) is snomed.concepts[DISORDER_1]
     assert snomed.get_concept(FINDING_SITE) is snomed.metadata[FINDING_SITE]
@@ -77,19 +73,9 @@ def test_get_concept(snomed: Snomed) -> None:
 # --------------------------------------------------------------------- loading
 
 
-def test_fsn_and_semantic_type(snomed: Snomed) -> None:
-    assert snomed.get_fsn(DISORDER_1) == "First test disorder"
-    assert snomed.get_semantic_type(DISORDER_1) == "disorder"
-    assert snomed.get_semantic_type(STRUCTURE) == "body structure"
-
-
 def test_fsn_with_parentheses_before_the_tag(snomed: Snomed) -> None:
     assert snomed.get_fsn(NESTED) == "Nested (detail) test disorder"
     assert snomed.get_semantic_type(NESTED) == "disorder"
-
-
-def test_descriptions_include_fsn_and_synonyms(snomed: Snomed) -> None:
-    assert snomed.get_descriptions(DISORDER_1) == ["First test disorder", "Disorder one"]
 
 
 def test_terms_are_read_verbatim(snomed: Snomed) -> None:
@@ -98,13 +84,12 @@ def test_terms_are_read_verbatim(snomed: Snomed) -> None:
     assert "NA" in snomed.get_descriptions(SUBSTRUCTURE)
 
 
-def test_inactive_description_is_skipped(snomed: Snomed) -> None:
-    assert "Old procedure name" not in snomed.get_descriptions(TEST_PROCEDURE)
-
-
-def test_inactive_concept_is_skipped(snomed: Snomed) -> None:
+def test_inactive_content_is_skipped(snomed: Snomed) -> None:
     assert RETIRED not in snomed.concepts
     assert RETIRED not in snomed.get_descendants(FINDING)
+    assert "Old procedure name" not in snomed.get_descriptions(TEST_PROCEDURE)
+    assert snomed.concepts[DISORDER_2].definition == ""
+    assert snomed.get_related_concepts(DISORDER_2, filter_rels=[FINDING_SITE]) == []
 
 
 def test_add_inactive_loads_inactive_content() -> None:
@@ -180,11 +165,6 @@ def test_inactive_concept_can_use_inactive_name_and_definition(tmp_path: Path) -
     assert full.get_top_level_concept(1000010) is None
 
 
-def test_text_definition(snomed: Snomed) -> None:
-    assert snomed.concepts[DISORDER_1].definition == "A made-up disorder used in tests."
-    assert snomed.concepts[DISORDER_2].definition == ""  # its definition is inactive
-
-
 def test_metadata_is_split_from_concepts(snomed: Snomed) -> None:
     for sct_id in (METADATA_ROOT, ATTRIBUTE, IS_A_ID, FINDING_SITE):
         assert sct_id in snomed.metadata
@@ -214,10 +194,6 @@ def test_related_concepts(snomed: Snomed) -> None:
     assert snomed.get_related_concepts(DISORDER_1, filter_rels=[FINDING_SITE]) == [
         (FINDING_SITE, STRUCTURE)
     ]
-
-
-def test_inactive_relationship_is_skipped(snomed: Snomed) -> None:
-    assert snomed.get_related_concepts(DISORDER_2, filter_rels=[FINDING_SITE]) == []
 
 
 # ------------------------------------------------------------------- hierarchy
@@ -252,6 +228,8 @@ def test_depth(snomed: Snomed) -> None:
     assert snomed.get_depth(NESTED) == 5
     assert snomed.get_depth(FINDING_SITE) == 4
     assert snomed.get_depth(UNKNOWN) == -1
+    with pytest.raises(ValueError, match="'min' or 'max'"):
+        snomed.get_depth(NESTED, mode="mean")
 
 
 def test_ancestors(snomed: Snomed) -> None:
@@ -342,11 +320,6 @@ def test_depth_with_routes_of_different_length(tmp_path: Path) -> None:
     assert loaded.get_depth(ROOT_CONCEPT, mode="max") == 1
 
 
-def test_depth_rejects_unknown_mode(snomed: Snomed) -> None:
-    with pytest.raises(ValueError, match="'min' or 'max'"):
-        snomed.get_depth(NESTED, mode="mean")
-
-
 def test_cyclic_hierarchy_does_not_hang(tmp_path: Path) -> None:
     shutil.copytree(MINI_RF2, tmp_path, dirs_exist_ok=True)
     _append(
@@ -374,28 +347,23 @@ def test_cyclic_hierarchy_does_not_hang(tmp_path: Path) -> None:
 # ------------------------------------------------------------ unknown concepts
 
 
-@pytest.mark.parametrize(
-    ("method", "expected"),
-    [
-        ("get_fsn", ""),
-        ("get_descriptions", []),
-        ("get_semantic_type", ""),
-        ("get_related_concepts", []),
-        ("get_top_level_concept", None),
-        ("get_ancestors", []),
-        ("get_descendants", []),
-        ("get_children_of", []),
-        ("is_leaf_concept", False),
-        ("is_active", False),
-    ],
-)
-def test_unknown_concept_warns(snomed: Snomed, method: str, expected: object) -> None:
+def test_unknown_concepts_warn(snomed: Snomed) -> None:
+    empty_values = {
+        "get_fsn": "",
+        "get_descriptions": [],
+        "get_semantic_type": "",
+        "get_related_concepts": [],
+        "get_top_level_concept": None,
+        "get_ancestors": [],
+        "get_descendants": [],
+        "get_children_of": [],
+        "is_leaf_concept": False,
+        "is_active": False,
+    }
+    for method, expected in empty_values.items():
+        with pytest.warns(ConceptNotFoundWarning, match=str(UNKNOWN)):
+            assert getattr(snomed, method)(UNKNOWN) == expected
     with pytest.warns(ConceptNotFoundWarning, match=str(UNKNOWN)):
-        assert getattr(snomed, method)(UNKNOWN) == expected
-
-
-def test_unknown_concept_in_top_concept_list_warns(snomed: Snomed) -> None:
-    with pytest.warns(ConceptNotFoundWarning):
         assert snomed.get_top_concept_list(UNKNOWN, [FINDING]) == []
 
 

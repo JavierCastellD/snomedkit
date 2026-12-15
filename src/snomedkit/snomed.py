@@ -39,7 +39,7 @@ class ReleaseMismatchWarning(UserWarning):
 
 @dataclass(slots=True)
 class Concept:
-    """A SNOMED CT concept as loaded by :class:`Snomed`.
+    """A SNOMED CT concept as loaded by ``Snomed``.
 
     Attributes:
         id: SNOMED CT identifier (SCTID).
@@ -84,7 +84,7 @@ def _warn_not_found(sct_id: int, stacklevel: int = 3) -> None:
 class Snomed:
     """The SNOMED CT terminology, loaded from the files of an RF2 release.
 
-    Concepts are split in two dictionaries that map SCTIDs to :class:`Concept` objects:
+    Concepts are split in two dictionaries that map SCTIDs to ``Concept`` objects:
 
     Attributes:
         concepts: Every concept outside the metadata hierarchy.
@@ -104,7 +104,7 @@ class Snomed:
 
         The concepts are the (active) concepts of the concepts file. Descriptions and text
         definitions are attached to them; a concept with no description is kept, with an
-        empty FSN and semantic type, and a :class:`MissingDescriptionsWarning` is issued.
+        empty FSN and semantic type, and a ``MissingDescriptionsWarning`` is issued.
 
         Parameters:
             con_path: Concepts file of the International Edition.
@@ -223,7 +223,7 @@ class Snomed:
                 the package providing descriptions has several languages.
             add_inactive: Also load inactive concepts, descriptions and relationships.
 
-        Issues a :class:`ReleaseMismatchWarning` if ``extension`` was built on a different
+        Issues a ``ReleaseMismatchWarning`` if ``extension`` was built on a different
         International Edition release than ``release``.
         """
         base = find_release_files(release, kinds=("concepts", "relationships"))
@@ -258,14 +258,14 @@ class Snomed:
     # ------------------------------------------------------------------ lookups
 
     def get_concept(self, sct_id: int) -> Concept | None:
-        """Return the :class:`Concept` for an ID (metadata included), or ``None``."""
+        """Return the ``Concept`` for an ID (metadata included), or ``None``."""
         return self.concepts.get(sct_id) or self.metadata.get(sct_id)
 
     def is_active(self, sct_id: int) -> bool:
         """Return whether a concept is active in the International Edition loaded.
 
         Works for inactive concepts even if they were not loaded (``add_inactive=False``).
-        Returns ``False`` with a :class:`ConceptNotFoundWarning` if the ID is not in the
+        Returns ``False`` with a ``ConceptNotFoundWarning`` if the ID is not in the
         release at all.
         """
         if sct_id in self._inactive_ids:
@@ -351,7 +351,7 @@ class Snomed:
     def get_children_of(self, sct_id: int) -> list[int]:
         """Return ``sct_id`` and all its descendants, not only its direct children.
 
-        Kept for compatibility; prefer :meth:`get_descendants`.
+        Kept for compatibility; prefer ``get_descendants``.
         """
         return self.get_descendants(sct_id, include_self=True)
 

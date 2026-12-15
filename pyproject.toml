@@ -24,11 +24,13 @@ faiss = ["faiss-cpu>=1.7.4"]
 
 [project.urls]
 Homepage = "https://github.com/JavierCastellD/snomedkit"
+Documentation = "https://javiercastelld.github.io/snomedkit/"
 Issues = "https://github.com/JavierCastellD/snomedkit/issues"
 Changelog = "https://github.com/JavierCastellD/snomedkit/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.8", "build>=1.2", "twine>=6.1"]
+docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.5", "mkdocstrings[python]>=0.27"]
 
 [tool.hatch.version]
 path = "src/snomedkit/__init__.py"

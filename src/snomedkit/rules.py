@@ -102,7 +102,7 @@ class SnomedRulesFilter:
 
     Attributes:
         snomed: The release used to navigate the hierarchy.
-        rules: The rules loaded, one :class:`AttributeRule` per row of the file.
+        rules: The rules loaded, one ``AttributeRule`` per row of the file.
     """
 
     def __init__(
@@ -170,7 +170,7 @@ class SnomedRulesFilter:
         """Return the concepts that define the valid values of a relationship (sorted IDs).
 
         Valid values are usually these concepts and their descendants, but some rules accept
-        only the descendants, or only the concept itself. Use :meth:`is_in_valid_range` to
+        only the descendants, or only the concept itself. Use ``is_in_valid_range`` to
         check a value. The list is empty if the subject cannot have the relationship, or if
         its values are numbers or text.
         """

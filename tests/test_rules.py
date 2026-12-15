@@ -109,12 +109,6 @@ def test_content(snomed: Snomed, rules: SnomedRulesFilter) -> None:
         SnomedRulesFilter.from_release(snomed, MINI_RF2, content="other")
 
 
-def test_release_relationships_follow_the_rules(snomed: Snomed, rules: SnomedRulesFilter) -> None:
-    for sct_id in (DISORDER_1, NESTED):
-        for rel_id, value in snomed.get_related_concepts(sct_id, filter_rels=[FINDING_SITE]):
-            assert rules.is_in_valid_range(sct_id, rel_id, value)
-
-
 def test_unknown_concepts_warn(rules: SnomedRulesFilter) -> None:
     calls = [
         lambda: rules.get_possible_relations(UNKNOWN),

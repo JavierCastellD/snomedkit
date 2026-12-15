@@ -53,7 +53,7 @@ def snomed_walks(
 
     Parameters:
         snomed: The SNOMED CT release.
-        depth: How many relationships to follow. See :func:`sct_concept_walk`.
+        depth: How many relationships to follow. See ``sct_concept_walk``.
         concepts: If given, walks only contain these concepts. By default, walks start at all
             active concepts outside the metadata.
     """
@@ -93,7 +93,7 @@ def create_walk_corpus(
         snomed: The SNOMED CT release.
         corpus_path: The file to write.
         concepts: If given, walks only contain these concepts.
-        uri_depth: Depth of the walks for URI sentences. See :func:`sct_concept_walk`.
+        uri_depth: Depth of the walks for URI sentences. See ``sct_concept_walk``.
         word_depth: Depth of the walks for word and mix sentences.
         do_uri_walks: Whether to write URI sentences.
         do_word_walks: Whether to write word sentences.

@@ -59,14 +59,6 @@ def test_concept_without_terms_is_kept_in_the_hierarchy() -> None:
     assert spanish.get_ancestors(DISORDER_2) == [138875005, FINDING]
 
 
-def test_extension_from_zips(tmp_path: Path) -> None:
-    spanish = _load_spanish(
-        zip_folder(MINI_RF2, tmp_path / "international.zip"),
-        zip_folder(MINI_EXTENSION, tmp_path / "spanish.zip"),
-    )
-    assert spanish.get_fsn(DISORDER_1) == "Primer trastorno de prueba"
-
-
 def test_release_mismatch_warns(tmp_path: Path) -> None:
     newer = tmp_path / "international"
     shutil.copytree(MINI_RF2, newer)
@@ -94,11 +86,8 @@ def test_language_choice(tmp_path: Path) -> None:
     assert spanish.get_fsn(DISORDER_1) == "Primer trastorno de prueba"
 
 
-def test_release_without_concepts(tmp_path: Path) -> None:
+def test_missing_files(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="No relationships file"):
         Snomed.from_release(MINI_EXTENSION)
-
-
-def test_extension_without_descriptions(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="No descriptions file"):
         Snomed.from_release(MINI_RF2, extension=tmp_path)

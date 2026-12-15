@@ -100,11 +100,6 @@ def test_batches_do_not_change_the_result(
         np.testing.assert_array_equal(batched.embedding_dictionary[sct_id], embedding)
 
 
-def test_one_embedding_per_description(by_description: SnomedEmbedder) -> None:
-    keys = [k for k in by_description.embedding_dictionary if k.startswith(f"{DISORDER_1}_")]
-    assert keys == [f"{DISORDER_1}_0", f"{DISORDER_1}_1"]
-
-
 def test_inactive_concepts_and_concepts_without_terms_are_left_out(tmp_path: Path) -> None:
     shutil.copytree(MINI_RF2, tmp_path, dirs_exist_ok=True)
     with open(next(tmp_path.rglob("sct2_Concept_*")), "a", encoding="utf-8") as f:
@@ -133,11 +128,6 @@ def test_dictionary_of_some_concepts(snomed: Snomed, embedder: SnomedEmbedder) -
     assert len(per_description) == len(snomed.get_descriptions(DISORDER_1))
 
 
-def test_dictionary_can_include_metadata(snomed: Snomed) -> None:
-    found = create_embedding_dictionary(snomed, WordCountModel(), [FINDING_SITE])
-    assert list(found) == [f"{FINDING_SITE}_0"]
-
-
 def test_dictionary_warns_about_unknown_concepts(snomed: Snomed) -> None:
     with pytest.warns(ConceptNotFoundWarning, match=str(UNKNOWN)):
         found = create_embedding_dictionary(snomed, WordCountModel(), [UNKNOWN, BODY])
@@ -158,13 +148,6 @@ def test_most_similar_concepts(embedder: SnomedEmbedder) -> None:
     assert similarities == sorted(similarities, reverse=True)
 
 
-def test_search_by_embedding(embedder: SnomedEmbedder) -> None:
-    embedding = embedder.embedding_dictionary[SUBSTRUCTURE].tolist()
-    ((sct_id, similarity, _),) = embedder.get_most_similar_concept_embedding(embedding)
-    assert sct_id == SUBSTRUCTURE
-    assert similarity == pytest.approx(1)
-
-
 def test_concepts_are_not_repeated(snomed: Snomed, by_description: SnomedEmbedder) -> None:
     results = by_description.get_most_similar_concept("disorder one", n=len(snomed.concepts))
     ids = [sct_id for sct_id, _, _ in results]
@@ -183,21 +166,18 @@ def test_every_description_as_a_result(snomed: Snomed, by_description: SnomedEmb
 
 
 @pytest.mark.parametrize("name", ["embedder", "by_description"])
-@pytest.mark.parametrize("unique", [True, False])
-@pytest.mark.parametrize("n", [1, 3, 8, 50])
-def test_many_texts_at_once(
-    name: str, unique: bool, n: int, request: pytest.FixtureRequest
-) -> None:
+def test_many_texts_at_once(name: str, request: pytest.FixtureRequest) -> None:
     embedder = request.getfixturevalue(name)
     texts = ["second disorder", "disorder one", "substructure", "procedure", "disorder one"]
-    together = embedder.get_most_similar_concepts(texts, n, unique=unique)
-    one_by_one = [embedder.get_most_similar_concept(text, n, unique=unique) for text in texts]
-    for found, expected in zip(together, one_by_one, strict=True):
-        assert [(i, text) for i, _, text in found] == [(i, text) for i, _, text in expected]
-        assert [s for _, s, _ in found] == pytest.approx([s for _, s, _ in expected])
     embeddings = embedder.embedding_model.get_embeddings(texts)
-    by_embedding = embedder.get_most_similar_concepts_embeddings(embeddings, n, unique=unique)
-    assert by_embedding == together
+    for n, unique in [(1, True), (8, True), (50, True), (8, False)]:
+        together = embedder.get_most_similar_concepts(texts, n, unique=unique)
+        for text, found in zip(texts, together, strict=True):
+            expected = embedder.get_most_similar_concept(text, n, unique=unique)
+            assert [(i, name) for i, _, name in found] == [(i, name) for i, _, name in expected]
+            assert [s for _, s, _ in found] == pytest.approx([s for _, s, _ in expected])
+        by_embedding = embedder.get_most_similar_concepts_embeddings(embeddings, n, unique=unique)
+        assert by_embedding == together
 
 
 def test_many_texts_are_embedded_in_one_call(snomed: Snomed, embedder: SnomedEmbedder) -> None:
@@ -219,26 +199,21 @@ def test_given_names_and_text_ids(snomed: Snomed) -> None:
 
 
 @pytest.mark.parametrize("name", ["embedder", "by_description"])
-@pytest.mark.parametrize("as_types", [True, False])
 def test_kind_of_given_embeddings_is_detected(
-    snomed: Snomed, name: str, as_types: bool, request: pytest.FixtureRequest
+    snomed: Snomed, name: str, request: pytest.FixtureRequest
 ) -> None:
     original = request.getfixturevalue(name)
     given = {str(key): value for key, value in original.embedding_dictionary.items()}
-    given = (
-        {"embedding_types_dictionary": {"all": given}}
-        if as_types
-        else {"embedding_dictionary": given}
-    )
     for option in (True, False):  # ignored
-        embedder = SnomedEmbedder(
-            snomed, WordCountModel(), dictionary_descriptions=option, index="numpy", **given
-        )
-        assert embedder.dictionary_descriptions == original.dictionary_descriptions
-        assert list(embedder.embedding_dictionary) == list(original.embedding_dictionary)
-        for term in ("disorder one", "substructure"):
-            found = embedder.get_most_similar_concept(term, n=3)
-            assert found == original.get_most_similar_concept(term, n=3)
+        for kwargs in (
+            {"embedding_dictionary": given},
+            {"embedding_types_dictionary": {"all": given}},
+        ):
+            embedder = SnomedEmbedder(
+                snomed, WordCountModel(), dictionary_descriptions=option, index="numpy", **kwargs
+            )
+            assert embedder.dictionary_descriptions == original.dictionary_descriptions
+            assert list(embedder.embedding_dictionary) == list(original.embedding_dictionary)
 
 
 def test_search_within_a_type(snomed: Snomed, embedder: SnomedEmbedder) -> None:

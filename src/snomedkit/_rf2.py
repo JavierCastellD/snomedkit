@@ -151,7 +151,7 @@ def find_release_files(
 
     Parameters:
         release: The release folder or .zip file.
-        kinds: Which file types to look for (field names of :class:`ReleaseFiles`).
+        kinds: Which file types to look for (field names of ``ReleaseFiles``).
         language: Language code of the descriptions and text definitions to use (e.g. ``"es"``).
             Only needed when the release has several.
 

@@ -64,7 +64,7 @@ class SnomedEmbedder:
                 default, the description or, with one embedding per concept, the FSN.
             embedding_dictionary: Embeddings already computed with the same model. The keys can
                 be concept IDs or, for one embedding per description, such as ``"22298006_0"``.
-                See :func:`~snomedkit.embeddings.create_embedding_dictionary`.
+                See ``create_embedding_dictionary``.
             embedding_types_dictionary: Embeddings grouped by type, as ``{type: {key: embedding}}``,
                 to allow searches within a type. The types can be any grouping you choose.
             rules_filter: If given, postcoordination only uses values that the rules allow.
@@ -72,7 +72,7 @@ class SnomedEmbedder:
                 false, one per concept: the average of all its descriptions. Ignored if
                 embeddings are given, because their keys tell which kind they are.
             index: The search backend: ``"auto"``, ``"numpy"``, ``"faiss"`` or
-                ``"faiss:<description>"``. See :func:`~snomedkit.embeddings.build_index`.
+                ``"faiss:<description>"``. See ``build_index``.
                 Approximate FAISS indexes are not recommended for postcoordination.
             search_k: How many similar concepts are examined to find a reference or target
                 concept for postcoordination.
@@ -141,7 +141,7 @@ class SnomedEmbedder:
     ) -> list[tuple[int, float, str]]:
         """Return the ``n`` concepts most similar to an embedding, most similar first.
 
-        Works like :meth:`get_most_similar_concept`.
+        Works like ``get_most_similar_concept``.
         """
         return self._most_similar(np.asarray(embedding)[np.newaxis], n, concept_type, unique)[0]
 
@@ -154,7 +154,7 @@ class SnomedEmbedder:
     ) -> list[list[tuple[int, float, str]]]:
         """Return the ``n`` concepts most similar to each of several texts.
 
-        Gives the same results as calling :meth:`get_most_similar_concept` for each text, but
+        Gives the same results as calling ``get_most_similar_concept`` for each text, but
         faster, because the texts are embedded and searched together. Concepts with the same
         similarity can come in a different order.
 
@@ -175,7 +175,7 @@ class SnomedEmbedder:
     ) -> list[list[tuple[int, float, str]]]:
         """Return the ``n`` concepts most similar to each of several embeddings.
 
-        Works like :meth:`get_most_similar_concepts`.
+        Works like ``get_most_similar_concepts``.
         """
         return self._most_similar(embeddings, n, concept_type, unique)
 

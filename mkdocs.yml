@@ -1,6 +1,6 @@
 site_name: snomedkit
 site_url: https://javiercastelld.github.io/snomedkit/
-site_description: "Load, navigate and search SNOMED CT in Python: hierarchy, concept model rules, embedding search and postcoordination."
+site_description: "Repository with Python code to load, navigate and search SNOMED CT: hierarchy, concept model rules, embedding search and postcoordination."
 repo_url: https://github.com/JavierCastellD/snomedkit
 repo_name: JavierCastellD/snomedkit
 

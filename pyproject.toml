@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "snomedkit"
 dynamic = ["version"]
-description = "Load, navigate and search SNOMED CT in Python: hierarchy, concept model rules, embedding search and postcoordination."
+description = "Repository with Python code to load, navigate and search SNOMED CT: hierarchy, concept model rules, embedding search and postcoordination."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

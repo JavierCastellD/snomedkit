@@ -1,4 +1,8 @@
-# snomedkit
+---
+title: SNOMED CT in Python
+---
+
+# snomedkit: SNOMED CT in Python
 
 Load, navigate and search [SNOMED CT](https://www.snomed.org/) release files (RF2) in Python.
 

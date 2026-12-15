@@ -4,9 +4,9 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.1.0a1] - 2026-12-15
 
-Changes are listed relative to the original in-house code this package is based on.
+First public release. Changes are listed relative to the original in-house code this package is based on.
 
 ### Added
 - [Documentation](https://javiercastelld.github.io/snomedkit/) with guides and a reference of every class
@@ -92,3 +92,5 @@ Changes are listed relative to the original in-house code this package is based 
 - `get_top_level_concept` returns `None` for concepts without parents instead of raising
   `IndexError`.
 - Loading no longer fails when the release has no metadata hierarchy.
+
+[0.1.0a1]: https://github.com/JavierCastellD/snomedkit/releases/tag/v0.1.0a1

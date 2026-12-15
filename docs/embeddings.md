@@ -44,6 +44,8 @@ embeddings = load_embeddings("embeddings.npz")
 embedder = SnomedEmbedder(snomed, model, embedding_dictionary=embeddings, rules_filter=rules)
 ```
 
+If the embeddings were made with another SNOMED CT release, pass their names with `id2name`.
+
 ## Search
 
 ```python

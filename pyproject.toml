@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "snomedkit"
 dynamic = ["version"]
-description = "Repository with Python code to load, navigate and search SNOMED CT: hierarchy, concept model rules, embedding search and postcoordination."
+description = "Load, navigate and search SNOMED CT in Python: hierarchy, concept model rules, embedding search and postcoordination."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 authors = [{ name = "Javier Castell Díaz", email = "javier.castelld@um.es" }]
 keywords = ["snomed", "snomed-ct", "rf2", "terminology", "ontology", "embeddings", "postcoordination"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Topic :: Scientific/Engineering :: Medical Science Apps.",
     "Typing :: Typed",
 ]

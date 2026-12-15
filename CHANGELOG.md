@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.0] - 2026-12-15
+
+First stable release, with the same code as 0.1.0a1.
+
+### Changed
+- Shorter package description.
+
 ## [0.1.0a1] - 2026-12-15
 
 First public release. Changes are listed relative to the original in-house code this package is based on.
@@ -93,4 +100,5 @@ First public release. Changes are listed relative to the original in-house code 
   `IndexError`.
 - Loading no longer fails when the release has no metadata hierarchy.
 
+[0.1.0]: https://github.com/JavierCastellD/snomedkit/releases/tag/v0.1.0
 [0.1.0a1]: https://github.com/JavierCastellD/snomedkit/releases/tag/v0.1.0a1
